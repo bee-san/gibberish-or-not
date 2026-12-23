@@ -121,6 +121,11 @@ n-gram gate, `rank_offset`). None of them changes the cost of es much, see "Late
 
 ## Numbers
 
+Checked again on the released 6.0.0 framework (407fd7c's code, squashed into main) on
+2026-12-23: `fit` writes the same `calibration.txt`, and the dev numbers below are the same.
+On an idle GitHub runner, latency p50 / p99 is 0.75 / 9.3 µs with en alone and 0.93 / 11.5 µs
+with en + es. The test split was not run again.
+
 Framework 77ecbfa (staged scoring) and 407fd7c, `gib-bench fit --lang es` at `--fpr-scale` 1 (the
 same calibration on both; every en + es dev output is byte-identical between them, and with
 Latin packs only 407fd7c's per-script candidates are one group, the 77ecbfa code): 21 / 10 / 5
