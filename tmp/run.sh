@@ -5,7 +5,7 @@ N=$1; OFFS=$2; shift 2
 B=target/release/gib-bench; mkdir -p out
 LANGS=$(cat tmp/shipped)
 if [ ! -s languages/pt/model.bin ]; then
-  python3 languages/pt/build.py build --cache data --counts counts/counts.json "$@" > "out/$N.build.txt"
+  python3 languages/pt/build.py build --cache data --counts counts/counts.json --set rank_offset=1.5 "$@" > "out/$N.build.txt"
   cp languages/pt/build.json "out/$N.build.json"
 fi
 cp languages/pt/model.bin model0.bin

@@ -119,7 +119,7 @@ fn junk_at_high() {
 
 #[test]
 fn accented_capitals() {
-    for word in ["CORAÇÃO", "PÃES", "LIÇÕES", "VOCÊ", "AVÔ", "Ótimo"] {
+    for word in ["CORAÇÃO", "IRMÃOS", "LIÇÕES", "VOCÊ", "AVÔ", "Ótimo"] {
         portuguese(word, Sensitivity::High);
     }
     assert_eq!(Detector::new().word_language("NÃO"), Some(Lang::Pt));
