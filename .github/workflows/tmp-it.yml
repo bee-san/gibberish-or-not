@@ -1,0 +1,47 @@
+name: tmp-it
+on: {push: {branches: [tmp/bench-it]}}
+permissions: {contents: read}
+env: {CARGO_TERM_COLOR: never}
+jobs:
+  data:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    outputs: {v: "${{ steps.v.outputs.v }}"}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: echo "v=$(grep -v '^#' tmp-it/variants.txt | jq -Rsc 'split("\n")|map(select(length>0))')" >> "$GITHUB_OUTPUT"
+      - id: c
+        uses: actions/cache/restore@v4
+        with: {path: /tmp/data, key: gon-it-data-1}
+      - if: steps.c.outputs.cache-hit != 'true'
+        run: time python3 languages/it/build.py fetch --cache /tmp/data && du -sh /tmp/data/*
+      - if: steps.c.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with: {path: /tmp/data, key: gon-it-data-1}
+      - id: n
+        uses: actions/cache@v4
+        with: {path: /tmp/counts, key: "gon-it-counts-${{ hashFiles('tmp-it/counts-key') }}"}
+      - if: steps.n.outputs.cache-hit != 'true'
+        run: time python3 languages/it/build.py --cache /tmp/data --counts /tmp/counts --out /tmp/m.bin && ls -la /tmp/counts
+      - if: steps.n.outputs.cache-hit != 'true'
+        run: time python3 languages/it/build.py audit --cache /tmp/data
+  exp:
+    needs: data
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix: {v: "${{ fromJSON(needs.data.outputs.v) }}"}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with: {path: /tmp/data, key: gon-it-data-1, fail-on-cache-miss: true}
+      - uses: actions/cache/restore@v4
+        with: {path: /tmp/counts, key: "gon-it-counts-${{ hashFiles('tmp-it/counts-key') }}", fail-on-cache-miss: true}
+      - id: n
+        env: {V: "${{ matrix.v }}"}
+        run: echo "n=${V%%|*}" >> "$GITHUB_OUTPUT"; python3 tmp-it/exp.py "$V"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: {name: "out-${{ steps.n.outputs.n }}", path: /tmp/out, retention-days: 5}
