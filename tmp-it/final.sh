@@ -11,7 +11,7 @@ PYTHONHASHSEED=77 python3 languages/it/build.py --cache /tmp/data --out /tmp/b2/
 cmp /tmp/b1/model.bin /tmp/b2/model.bin; cmp /tmp/b1/build.json /tmp/b2/build.json
 cp /tmp/b1/model.bin /tmp/b1/build.json languages/it/; sha256sum languages/it/model.bin | tee $O/sha.txt
 grep -q 20ce04b5c240edbf9718e4b6726fa291958d010e30278ebbbdd1b52c14ec8252 $O/sha.txt
-$M fit --lang it > $O/fit.txt; cp languages/it/calibration.txt /tmp/cal1
+mkdir -p /tmp/main/languages/it; cp languages/it/model.bin /tmp/main/languages/it/; $M fit --lang it > $O/fit.txt; cp /tmp/main/languages/it/calibration.txt languages/it/; cp languages/it/calibration.txt /tmp/cal1
 cargo build --locked --release -p gib-bench; B=target/release/gib-bench
 $B fit --lang it > $O/refit.txt; cmp languages/it/calibration.txt /tmp/cal1
 cp languages/it/{model.bin,build.json,calibration.txt} $O/; sha256sum $O/calibration.txt >> $O/sha.txt
