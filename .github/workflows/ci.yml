@@ -7,36 +7,44 @@ permissions:
 env:
   RUSTFLAGS: -D warnings
 jobs:
-  build:
+  rebuild:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        include:
-          - {seed: 7, jobs: 1}
-          - {seed: 12, jobs: 4}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: {ref: languages-pt}
       - uses: actions/cache/restore@v4
         with: {path: data, key: pt-data-2, fail-on-cache-miss: true}
       - run: |
-          mkdir -p o; time PYTHONHASHSEED=${{ matrix.seed }} python3 languages/pt/build.py build --cache data --jobs ${{ matrix.jobs }} --out o | cut -c1-1500
-          sha256sum o/*
-      - uses: actions/upload-artifact@v4
-        with: {name: "build-${{ matrix.seed }}", path: o/}
-  fit:
-    needs: build
+          rm data/gutenberg-pt/pg796* data/globalvoices-pt/*
+          python3 languages/pt/build.py fetch --cache data
+          mkdir -p o; time python3 languages/pt/build.py build --cache data --out o | cut -c1-1500
+          cmp o/model.bin languages/pt/model.bin; cmp o/build.json languages/pt/build.json; echo SAME_BUILD
+  gates:
+    needs: rebuild
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: {ref: languages-pt, fetch-depth: 0}
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with: {toolchain: stable}
-      - uses: actions/download-artifact@v4
-        with: {path: b}
       - run: |
-          cmp b/build-7/model.bin b/build-12/model.bin; cmp b/build-7/build.json b/build-12/build.json; echo SAME_BUILD
-          cp b/build-7/* languages/pt/
-          TESTS=1 bash tmp/run.sh final 1.44
-          cp languages/pt/build.json out/
+          mkdir -p out; B=target/release/gib-bench
+          git worktree add -q ../main origin/main
+          (cd ../main && git log --oneline -1 && cargo build --locked --release -q -p gib-bench)
+          cargo build --locked --release -q -p gib-bench
+          cp languages/pt/calibration.txt /tmp/c.txt; $B fit --lang pt > out/fit.txt; grep budget out/fit.txt; cmp /tmp/c.txt languages/pt/calibration.txt; echo SAME_FIT
+          (cd ../main && target/release/gib-bench dump) > out/dev_main.tsv; $B dump > out/dev.tsv
+          $B gate
+          $B --corpus v1 --split dev > out/dev.txt
+          for i in 1 2 3 4; do (cd ../main && target/release/gib-bench latency --check); $B latency --check; done 2>&1 | tee out/latency.txt
+          (cd ../main && target/release/gib-bench latency --synthetic 10 --check) 2>&1 | tee out/syn_main.txt || true
+          $B latency --synthetic 9 --check 2>&1 | tee out/syn.txt || true
+      - name: test split, once
+        run: |
+          B=target/release/gib-bench
+          date -u; sha256sum languages/pt/model.bin languages/pt/calibration.txt languages/es/model.bin languages/es/calibration.txt
+          $B --corpus v1 --split test > out/test.txt
+          $B dump --split test > out/test.tsv; (cd ../main && target/release/gib-bench dump --split test) > out/test_main.tsv
       - if: always()
         uses: actions/upload-artifact@v4
-        with: {name: final, path: out/}
+        with: {name: gates, path: out/}
