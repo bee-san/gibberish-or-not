@@ -43,6 +43,7 @@ import collections
 import csv
 import gzip
 import hashlib
+import http.client
 import json
 import math
 import os
@@ -147,28 +148,30 @@ def sha256_file(path):
     return h.hexdigest()
 
 
-def fetch(cache, rel, url, tries=5):
+def download(url):
+    """The bytes at url; network errors are tried again, a missing file (404) isn't."""
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    for wait in (5, 10, 20, 40, None):
+        try:
+            with urllib.request.urlopen(request, timeout=300) as response:
+                return response.read()
+        except (OSError, http.client.HTTPException) as e:
+            if wait is None or getattr(e, "code", None) == 404:
+                raise
+            print(f"{url}: {e}, again in {wait} s", file=sys.stderr)
+            time.sleep(wait)
+
+
+def fetch(cache, rel, url):
     """Downloads url to cache/rel unless it is there (the cache is write-once)."""
     path = packlib.inside(cache, rel)
-    if os.path.exists(path):
-        return
-    for i in range(tries):
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-            with urllib.request.urlopen(req, timeout=300) as r:
-                data = r.read()
-            break
-        except Exception as e:  # noqa: BLE001 - network flakes: retry with backoff
-            if i == tries - 1 or getattr(e, "code", None) == 404:
-                raise
-            sys.stderr.write(f"retry {i + 1} {url}: {e}\n")
-            time.sleep(5 * (i + 1))
-    os.makedirs(os.path.dirname(path), exist_ok=True)  # NOSONAR - path = inside(cache, rel)
-    tmp = path + f".tmp{os.getpid()}"
-    with open(tmp, "wb") as f:  # NOSONAR - inside the cache, see above
-        f.write(data)
-    os.rename(tmp, path)  # NOSONAR - inside the cache, see above
-    time.sleep(0.5)  # be polite to the servers
+    if not os.path.exists(path):
+        data = download(url)
+        os.makedirs(os.path.dirname(path), exist_ok=True)  # NOSONAR - path = inside(cache, rel)
+        with open(path + ".part", "wb") as f:  # NOSONAR - inside the cache, see above
+            f.write(data)
+        os.replace(path + ".part", path)  # NOSONAR - inside the cache, see above
+        time.sleep(0.5)  # be polite to the servers
 
 
 def corpus_books(sources):
@@ -180,13 +183,15 @@ def corpus_books(sources):
 
 
 def authors_of(field):
-    """Author names of a catalog row without dates or roles."""
-    out = []
-    for a in field.split(";"):
-        a = re.sub(r"\[[^\]]*\]", "", a).strip()
-        a = re.sub(r",?\s*(active\s.*|-?\d{3,4}\??(-(\d{3,4}\??)?)?)\s*$", "", a).strip(" ,")
-        if a:
-            out.append(a)
+    """Author names of a catalog row (`Hugo, Victor, 1802-1885 [Editor]; ...`) without their
+    dates and roles."""
+    out = set()
+    for author in field.split(";"):
+        parts = [x.strip() for x in author.split("[")[0].split(",")]
+        while parts and (not parts[-1] or any(c.isdigit() for c in parts[-1])):
+            parts.pop()
+        if parts:
+            out.add(", ".join(parts))
     return out
 
 
@@ -211,7 +216,7 @@ def select_books(catalog, sources):
                 "dictionar", "language and languages", "french language", "grammar",
                 "phrase books", "readers", "dialect")):
             continue
-        if not set(authors_of(r["Authors"])) & banned:
+        if not authors_of(r["Authors"]) & banned:
             out.append(n)
     out.sort(key=lambda n: hashlib.sha256(f"gon-fr-pack|{n}".encode()).digest())
     return sorted(out[:BOOKS_WANTED])
@@ -370,10 +375,12 @@ class Translator(dict):
 
     def __missing__(self, code):
         c = chr(code)
-        lo = (c.lower() or c)[0]
-        v = (lo if lo in FULL_SET else "|") if c.isalpha() else None
-        self[code] = v
-        return v
+        if c.isalpha():
+            lower = c.lower()[0]
+            self[code] = lower if lower in FULL_SET else "|"
+        else:
+            self[code] = None
+        return self[code]
 
 
 def count_text(counts, text, source, translator, normal):
@@ -566,41 +573,54 @@ def build(args, opt, sources):
     print(json.dumps({k: v for k, v in info.items() if k != "inputs"}, ensure_ascii=False))
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--cache", default=os.environ.get("GON_DATA_DIR", "data"))
-    ap.add_argument("--fetch", action="store_true", help="download the sources into the cache")
-    ap.add_argument("--audit", action="store_true", help="look for evaluation text in the sources")
-    ap.add_argument("--select-books", metavar="CATALOG", help="write books.txt from pg_catalog.csv")
-    ap.add_argument("--out", default=os.path.join(HERE, "model.bin"))
-    ap.add_argument("--info", default=None, help="where to write build.json (default: next to --out)")
-    ap.add_argument("--counts-cache", default=None, help="scratch dir for counts (experiments)")
-    ap.add_argument("--opt", action="append", default=[], help="key=value: a model option (DEFAULTS)")
+def parse_args():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    todo = ap.add_mutually_exclusive_group()
+    todo.add_argument("--fetch", action="store_true", help="download the sources")
+    todo.add_argument("--audit", action="store_true", help="look for evaluation text in the sources")
+    todo.add_argument("--select-books", metavar="CATALOG", help="write books.txt from pg_catalog.csv")
+    ap.add_argument("--cache", metavar="DIR", default=os.environ.get("GON_DATA_DIR", "data"))
+    ap.add_argument("--counts-cache", metavar="DIR", help="keep the counts here (experiments)")
+    ap.add_argument("--out", metavar="FILE", default=os.path.join(HERE, "model.bin"))
+    ap.add_argument("--info", metavar="FILE", help="default: build.json next to --out")
+    ap.add_argument("--opt", metavar="KEY=VALUE", action="append", default=[], help="see DEFAULTS")
     args = ap.parse_args()
     opt = dict(DEFAULTS)
-    for kv in args.opt:
-        k, v = kv.split("=", 1)
-        if k not in opt:
-            sys.exit(f"unknown option {k}")
-        opt[k] = type(DEFAULTS[k])(v)
-    with open(os.path.join(ROOT, "bench", "sources", "sources.json"), encoding="utf-8") as f:
+    for key, _, value in (x.partition("=") for x in args.opt):
+        if key not in DEFAULTS:
+            ap.error(f"unknown option {key}")
+        opt[key] = type(DEFAULTS[key])(value)
+    return args, opt
+
+
+def write_books_list(books):
+    with open(BOOKS_LIST, "w", encoding="ascii") as f:
+        f.write("# Project Gutenberg books this pack is trained on, besides the corpus's train\n"
+                f"# books: written by build.py --select-books pg_catalog.csv ({len(books)} books)\n")
+        for i in range(0, len(books), 12):
+            f.write(" ".join(map(str, books[i:i + 12])) + "\n")
+
+
+def fetch_all(cache, sources):
+    for rel in (TATOEBA, TATOEBA_EN):
+        fetch(cache, rel, TATOEBA_URL.format(os.path.basename(rel)))
+    fetch(cache, GV, GV_URL)
+    for n, rel in book_paths(sources):
+        try:
+            fetch(cache, rel, GUTENBERG_URL.format(n=n))
+        except (OSError, http.client.HTTPException) as e:  # a book without a plain-text file: the build skips it
+            print(f"pg{n}: {e}", file=sys.stderr)
+
+
+def main():
+    args, opt = parse_args()
+    manifest = os.path.join(ROOT, "bench", "sources", "sources.json")
+    with open(manifest, encoding="utf-8") as f:
         sources = json.load(f)
     if args.select_books:
-        books = select_books(args.select_books, sources)
-        with open(BOOKS_LIST, "w", encoding="ascii") as f:
-            f.write("# Project Gutenberg books this pack is trained on, besides the corpus's train\n"
-                    f"# books: written by build.py --select-books pg_catalog.csv ({len(books)} books)\n")
-            for i in range(0, len(books), 12):
-                f.write(" ".join(map(str, books[i:i + 12])) + "\n")
+        write_books_list(select_books(args.select_books, sources))
     elif args.fetch:
-        for rel in (TATOEBA, TATOEBA_EN):
-            fetch(args.cache, rel, TATOEBA_URL.format(os.path.basename(rel)))
-        fetch(args.cache, GV, GV_URL)
-        for n, rel in book_paths(sources):
-            try:
-                fetch(args.cache, rel, GUTENBERG_URL.format(n=n))
-            except Exception as e:  # noqa: BLE001 - a book without a plain-text file
-                sys.stderr.write(f"pg{n}: {e}\n")
+        fetch_all(args.cache, sources)
     elif args.audit:
         audit(args.cache, sources)
     else:

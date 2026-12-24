@@ -60,7 +60,7 @@ In all, 297 million letters and 66.6 million words were counted (books 54.5 M).
 - **Accentless spellings** (`etait`, `coeur`), half a class rarer than the word, for text typed or
   deciphered without accents.
 - **No English words**: 6,327 words that are 50 or more times as frequent in English Tatoeba
-  sentences as in the French sources (`computer`, `the`, `world`) are left out. They come from
+  sentences as in the French sources (`computer`, `the`, `house`) are left out. They come from
   quotations, names and titles. `but`, `four`, `or` and `on` stay, they are French too.
 - **Parameters**: `lambda` -1.75, `max_word_chars` 16, `seg_min_letters` 5, `rank_offset` 1.38.
 

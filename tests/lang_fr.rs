@@ -32,7 +32,7 @@ fn accentless(s: &str) -> String {
     s.chars()
         .map(|c| match c {
             'à' | 'â' => "a".to_string(),
-            'é' | 'è' | 'ê' | 'ë' => "e".to_string(),
+            'è'..='ë' => "e".to_string(),
             'î' | 'ï' => "i".to_string(),
             'ô' => "o".to_string(),
             'ù' | 'û' => "u".to_string(),
@@ -102,23 +102,11 @@ fn wrong_vigenere(s: &str) -> String {
         .collect()
 }
 
-/// Rail fence: encrypted with `rails`, read back as if it had `wrong` rails.
-fn railfence(s: &str, rails: usize, wrong: usize) -> String {
-    fn order(n: usize, rails: usize) -> Vec<usize> {
-        let cycle: Vec<usize> = (0..rails - 1).chain((1..rails).rev()).collect();
-        let mut idx: Vec<usize> = (0..n).collect();
-        idx.sort_by_key(|&i| (cycle[i % cycle.len()], i));
-        idx
-    }
-    let chars: Vec<char> = s.chars().collect();
-    let mut out = vec![' '; chars.len()];
-    for (from, to) in order(chars.len(), rails)
-        .into_iter()
-        .zip(order(chars.len(), wrong))
-    {
-        out[to] = chars[from];
-    }
-    out.into_iter().collect()
+/// Columnar transposition: written in rows of `columns` letters, read down the columns.
+fn columnar(s: &str, columns: usize) -> String {
+    (0..columns)
+        .flat_map(|c| s.chars().skip(c).step_by(columns))
+        .collect()
 }
 
 /// UTF-8 bytes read as Latin-1 (`Ã©tÃ©`). Text with few accents still reads as itself that
@@ -138,8 +126,8 @@ fn french_junk_is_gibberish_at_high() {
         s[3].chars().rev().collect(),
         mojibake("Ça a été très gênant"),
         mojibake("Été très gêné"),
-        railfence(s[7], 3, 4),
-        railfence(&spaceless(s[8]), 4, 3),
+        columnar(s[7], 6),
+        columnar(&spaceless(s[8]), 5),
         wrong_vigenere(s[6]),
     ];
     for text in &junk {
