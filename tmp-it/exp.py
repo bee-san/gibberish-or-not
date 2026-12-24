@@ -1,6 +1,7 @@
 """One variant: tmp-it/exp.py 'name|key=value key=value'. Results in /tmp/out/<name>, summary on stdout."""
 import json, os, re, subprocess, sys, unicodedata
 name, opts = sys.argv[1].split("|", 1)
+TOPK = re.search(r"TOPK=(\d)", opts); opts = re.sub(r"TOPK=\d", "", opts)
 out = f"/tmp/out/{name}"; os.makedirs(out, exist_ok=True)
 B = "target/release/gib-bench"
 def sh(cmd, to=None, inp=None, ok=False):
@@ -16,6 +17,7 @@ sh(f"{B} --corpus v1 --split dev --no-latency --tsv {out}/dev_without.tsv", "dev
 sh(f"cp {B} /tmp/gib-main")
 sh("python3 languages/it/build.py --cache /tmp/data --counts /tmp/counts " + " ".join(f"--opt {o}" for o in opts.split()), "build.txt")
 sh(f"{B} fit --lang it", "fit.txt")
+if TOPK: t = open("src/lib.rs").read(); open("src/lib.rs", "w").write(t.replace("const TOP_K: usize = 3;", f"const TOP_K: usize = {TOPK[1]};"))
 open("src/registry.rs", "w").write(s.replace("    // --- it ---\n", "    // --- it ---\n" + LINE))
 sh("cargo build --locked --release -p gib-bench")
 sh(f"{B} --corpus v1 --split dev --no-latency --examples 60 --tsv {out}/dev.tsv", "dev_all.txt")
@@ -55,3 +57,7 @@ for l in sh(f"python3 tmp-it/perlang.py /tmp/gib-main {B} en es de fr").splitlin
     if "LOST" in l: P(l)
 for l in gate.splitlines():
     if "REGR" in l or "FPR" in l[:4]: P(l.replace("\t", " "))
+
+for i in range(3):
+    for b in ("/tmp/gib-main", B):
+        t = sh(f"{b} latency --check 2>&1", ok=True); P("LAT", b[-8:], " ; ".join(l for l in t.splitlines() if "packs: p50" in l))
