@@ -36,13 +36,16 @@ P("|", opts, "|", bj)
 P("accented", probe(A), "| bare", probe([bare(t) for t in A]), "| perche'", probe([apo(t) for t in A]))
 for l in grab("dev_all.txt", r"^\| it \| .*"): P(l)
 for l, a, b in zip("LMH", grab("dev_without.txt", r"^\| gon6 \| .*?\| (\d+) / 70882"), grab("dev_all.txt", r"^\| gon6 \| .*?\| (\d+) / 70882")): P("FP", l, a, "->", b)
-def accepted(f):
-    n = {}
-    for l in open(f"{out}/{f}", encoding="utf-8"):
-        n.setdefault("raw", l) if False else None
-    return n
+def recalls(f):
+    return {(p[3], p[2]): float(p[5]) for p in (l.rstrip("\n").split("\t") for l in open(f"{out}/{f}", encoding="utf-8")) if p[0] == "lang" and p[4] == "recall"}
+npos = {}
+for l in open("bench/corpus/v1/dev.tsv", encoding="utf-8"):
+    p = l.split("\t")
+    if p[2:3] == ["pos"]: npos[p[1]] = npos.get(p[1], 0) + 1
+ra, rb = recalls("dev_without.tsv"), recalls("dev.tsv")
+P("texts gained", {l: "/".join(f"{round((rb[l, k] - ra[l, k]) * npos[l]):+d}" for k in ("Low", "Medium", "High")) for l in ("en", "es", "de", "fr", "pt", "nl", "tr")})
 for l in ("en", "es", "de", "fr", "pt", "nl", "tr"):
-    for f in ("dev_without.txt", "dev_all.txt"):
+    for f in ("dev_all.txt",):
         for x in grab(f, rf"^\| {l} \| \d+ \| .*"): P(f[4:-4], x)
 P("gate", "GATE_OK" if "GATE_OK" in gate else gate[-600:])
 for l in re.findall(r"^test .*FAILED$|^test result: .*[1-9]\d* failed.*|^error.*|^.* scored .*", tests, re.M): P(l)
