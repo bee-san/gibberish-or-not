@@ -33,7 +33,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      max-parallel: 12
+      max-parallel: 18
       matrix: {v: "${{ fromJSON(needs.data.outputs.v) }}"}
     steps:
       - uses: actions/checkout@v4

@@ -400,12 +400,8 @@ def word_frequencies(counts, options, cache):
         english = Counter(part for text in train_sentences(cache, ENGLISH)
                           for w in packlib.WORD_RE.findall(text)
                           for part in packlib.normalise_word(w).split("'"))
-        most = options["english"] / english.total()
-        # Tatoeba's sentences in every language are about Tom and Mary: a word is English if it
-        # is that much rarer in each kind of source
-        highest = {w: max(counts[kind]["words"][w] / counts[kind]["words"].total()
-                          for kind in KINDS) for w in found}
-        found = {w: f for w, f in found.items() if english[w] * most < max(f, highest[w])}
+        most = options["english"] * english.total()
+        found = {w: f for w, f in found.items() if english[w] < most * f}
     return found
 
 

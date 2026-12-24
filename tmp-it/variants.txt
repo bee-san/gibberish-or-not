@@ -1,16 +1,27 @@
-e50|mixed=0
-e50r133|mixed=0 rank_offset=1.33
-e50r138|mixed=0 rank_offset=1.38
-e50mix|
-e50mb05|books=0.5
+base|mixed=0
+mix|
+mixb05|books=0.5
 eng0|mixed=0 english=0
-e20|mixed=0 english=20
-e100|mixed=0 english=100
-e50b05|mixed=0 books=0.5
-e50t2|mixed=0 tatoeba=2
-e50s5|mixed=0 seg_min_letters=5
-e50s4|mixed=0 seg_min_letters=4
-e50bare1|mixed=0 bare=1
-e50acc|mixed=0 letters=accents rank_offset=1.415
-e50acc1|mixed=0 letters=accent rank_offset=1.415
-e50w20|mixed=0 max_word_chars=20
+eng20|mixed=0 english=20
+eng100|mixed=0 english=100
+ro133|mixed=0 rank_offset=1.33
+ro136|mixed=0 rank_offset=1.36
+ro138|mixed=0 rank_offset=1.38
+ro140|mixed=0 rank_offset=1.4
+ro144|mixed=0 rank_offset=1.44
+accents|mixed=0 letters=accents
+accents415|mixed=0 letters=accents rank_offset=1.415
+accent|mixed=0 letters=accent
+short|mixed=0 letters=short
+lam175|mixed=0 lambda=-1.75
+lam25|mixed=0 lambda=-2.5
+seg5|mixed=0 seg_min_letters=5
+bare0|mixed=0 bare=0
+bare01|mixed=0 bare=0.1
+bare1|mixed=0 bare=1
+b05|mixed=0 books=0.5
+tat2|mixed=0 tatoeba=2
+news2|mixed=0 news=2
+elided0|mixed=0 elided=0
+elided4k|mixed=0 elided=4000
+w50k|mixed=0 words=50000
