@@ -1,0 +1,56 @@
+name: tmp-pl
+on: {push: {branches: [tmp/bench-pl]}}
+permissions: {contents: read}
+env: {CARGO_TERM_COLOR: never}
+jobs:
+  final:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - run: |
+          cargo build --locked --release -p gib-bench
+          git worktree add /tmp/main origin/main
+          cd /tmp/main && git log -1 --oneline && cargo build --locked --release -p gib-bench
+      - uses: actions/cache@v4
+        with: {path: /tmp/data, key: gon-pl-data-1}
+      - name: fetch
+        run: time python3 languages/pl/build.py --cache /tmp/data --step fetch; du -sh /tmp/data/*
+      - name: build from the sources, compare
+        run: |
+          python3 --version
+          export PYTHONHASHSEED=11
+          time python3 languages/pl/build.py --cache /tmp/data | tail -30
+          git status --short; git diff --stat; git diff languages/pl/build.json | head -60
+          sha256sum languages/pl/model.bin
+          git diff --exit-code languages/pl && echo SAME_BYTES
+      - name: refit, compare
+        run: |
+          target/release/gib-bench fit --lang pl > fit.txt; grep budget fit.txt
+          git diff --exit-code languages/pl/calibration.txt && echo SAME_CALIBRATION
+      - name: latency
+        run: |
+          uptime
+          for i in 1 2 3 4; do
+            (cd /tmp/main && target/release/gib-bench latency --check) > m$i.txt 2>&1 || true; echo "main $i"; cat m$i.txt | tail -25
+            target/release/gib-bench latency --check > b$i.txt 2>&1 || true; echo "pl $i"; tail -25 b$i.txt
+          done
+          target/release/gib-bench latency --synthetic 12 --check | tail -4 || true
+          (cd /tmp/main; target/release/gib-bench latency --synthetic 12 --check | tail -4) || true
+      - name: dev
+        run: |
+          mkdir out
+          target/release/gib-bench --corpus v1 --split dev --no-latency --examples 60 > out/dev.txt
+          target/release/gib-bench --corpus v1 --split dev --no-latency --langs en,es,fr,de > out/dev_without.txt
+          target/release/gib-bench gate | tail -2
+      - name: test split, once
+        if: github.run_attempt == 1
+        run: |
+          date -u; sha256sum languages/pl/model.bin languages/pl/calibration.txt
+          target/release/gib-bench --corpus v1 --split test --no-latency > out/test.txt
+          target/release/gib-bench --corpus v1 --split test --no-latency --langs en,es,fr,de > out/test_without.txt
+          cp *.txt out/
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: {name: out, path: out, retention-days: 5}
