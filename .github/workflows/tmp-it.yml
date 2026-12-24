@@ -9,6 +9,7 @@ jobs:
     outputs: {v: "${{ steps.v.outputs.v }}"}
     steps:
       - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
       - id: v
         run: echo "v=$(grep -v '^#' tmp-it/variants.txt | jq -Rsc 'split("\n")|map(select(length>0))')" >> "$GITHUB_OUTPUT"
       - id: c
@@ -37,13 +38,14 @@ jobs:
       matrix: {v: "${{ fromJSON(needs.data.outputs.v) }}"}
     steps:
       - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
       - uses: actions/cache/restore@v4
         with: {path: /tmp/data, key: gon-it-data-1, fail-on-cache-miss: true}
       - uses: actions/cache/restore@v4
         with: {path: /tmp/counts, key: "gon-it-counts-${{ hashFiles('tmp-it/counts-key') }}", fail-on-cache-miss: true}
       - id: n
         env: {V: "${{ matrix.v }}"}
-        run: echo "n=${V%%|*}" >> "$GITHUB_OUTPUT"; python3 tmp-it/exp.py "$V"
+        run: echo "n=${V%%|*}" >> "$GITHUB_OUTPUT"; bash tmp-it/final.sh
       - if: always()
         uses: actions/upload-artifact@v4
         with: {name: "out-${{ steps.n.outputs.n }}", path: /tmp/out, retention-days: 5}

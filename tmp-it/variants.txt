@@ -1,18 +1,1 @@
-f|letters=short rank_offset=1.38 bare=1
-f-t2|letters=short rank_offset=1.38 bare=1 tatoeba=2
-f-t3|letters=short rank_offset=1.38 bare=1 tatoeba=3
-f-l175|letters=short rank_offset=1.38 bare=1 lambda=-1.75
-f-t2l175|letters=short rank_offset=1.38 bare=1 tatoeba=2 lambda=-1.75
-f-b05|letters=short rank_offset=1.38 bare=1 books=0.5
-f-el300|letters=short rank_offset=1.38 bare=1 elided=300
-f-t2el300|letters=short rank_offset=1.38 bare=1 tatoeba=2 elided=300
-f-140|letters=short rank_offset=1.4 bare=1
-f-t2-140|letters=short rank_offset=1.4 bare=1 tatoeba=2
-f-sounds|letters=sounds rank_offset=1.38 bare=1
-f-sounds-t2|letters=sounds rank_offset=1.38 bare=1 tatoeba=2
-f-n2|letters=short rank_offset=1.38 bare=1 news=2
-f-t2n2|letters=short rank_offset=1.38 bare=1 news=2 tatoeba=2
-f-t2seg5|letters=short rank_offset=1.38 bare=1 tatoeba=2 seg_min_letters=5
-f-t2e100|letters=short rank_offset=1.38 bare=1 tatoeba=2 english=100
-f-d5|letters=short rank_offset=1.38 bare=1 discount=0.5
-f-t2-136|letters=short rank_offset=1.36 bare=1 tatoeba=2
+final|

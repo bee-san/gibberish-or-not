@@ -18,8 +18,8 @@ Sentences whose letters are those of an Italian dev or test text of the benchmar
 out, and so are paragraphs of 8+ words with hardly any common Italian word: quotations in other
 languages, indexes, lists of names.
 
-The model is a dense letter 3-gram table and a word list with frequency classes. Accents stay in
-the words, and the spelling without them (`perche`, `citta`) is a rarer word. `--opt KEY=VALUE`
+The model is a dense letter 4-gram table over 22 symbols and a word list with frequency classes.
+Accents stay in the words, and the spelling without them (`perche`, `citta`) is a word too. `--opt KEY=VALUE`
 changes an entry of OPTIONS; README.md compares the choices. Standard library only, Python 3.10+.
 """
 
@@ -44,21 +44,22 @@ sys.path.insert(0, os.path.join(REPO, "languages", "common"))
 import packlib  # noqa: E402
 
 OPTIONS = {
-    "letters": "plain",  # which of LETTER_SETS
+    "letters": "short",  # which of LETTER_SETS
     "order": 4,  # of the letter model
     "discount": 0.75,
     "words": 0,  # how many; 0 fills the size budget
-    "mixed": 0,  # 1: the letter model weighs the kinds of source as the words do; 0: by size
-    "books": 1.0,  # weights of the three kinds of source in the frequencies
+    "books": 1.0,  # weights of the three kinds of source in a word's frequency
     "tatoeba": 1.0,
     "news": 1.0,
-    "bare": 0.3,  # frequency of a spelling without accents, relative to its word's
+    "bare": 1.0,  # frequency of a spelling without accents, relative to its word's
     "elided": 1000,  # tokens with an apostrophe kept whole (c'è, dell'altro)
     "english": 50.0,  # leave out words this many times as frequent in English
     "lambda": -2.0,
     "max_word_chars": 16,
     "seg_min_letters": 6,
-    "rank_offset": 0.0,  # 0: the library's default, log10 of the number of letters
+    # Added to the rank against the other packs. The library's default is log10 of the number of
+    # letters, 1.34: a little more, so that Italian ranks first on its own short texts
+    "rank_offset": 1.4,
 }
 KINDS = ("books", "tatoeba", "news")
 # A word needs this many occurrences, or MIN_ONE_BLOCK if one book (or block of lines) has them all
@@ -89,15 +90,11 @@ LETTER_SETS = {
     "plain": [c + ACCENTED.get(c, "") for c in BASIC],
     # One symbol for each accented vowel: 31
     "accents": list(BASIC) + list(ACCENTED.values()),
-    # One symbol for all of them: 27
-    "accent": list(BASIC) + ["".join(ACCENTED.values())],
     # The 21 letters of the Italian alphabet, and one symbol for the letters of loan words: 22
     "short": [c + ACCENTED.get(c, "") for c in BASIC if c not in "jkwxy"] + ["jkwxy"],
     # The loan letters as the Italian ones they sound like: 21
     "sounds": [c + ACCENTED.get(c, "") + {"i": "jy", "c": "k", "v": "w", "s": "x"}.get(c, "")
                for c in BASIC if c not in "jkwxy"],
-    # The loan letters foreign: 21
-    "native": [c + ACCENTED.get(c, "") for c in BASIC if c not in "jkwxy"],
 }
 KNOWN = set(BASIC).union(*ACCENTED.values())
 WITHOUT_ACCENTS = {ord(x): c for c, xs in ACCENTED.items() for x in xs}
@@ -352,17 +349,11 @@ def audit(cache):
 
 def letter_model(counts, options):
     groups = LETTER_SETS[options["letters"]]
-    known = set("".join(groups)) | {"|"}
     symbol = {c: i for i, group in enumerate(groups) for c in group}
     ngrams = [Counter() for _ in range(options["order"] + 1)]
-    weight = {k: options[k] / counts[k]["ngrams"].total() if options["mixed"] else 1.0
-              for k in KINDS}
     for kind in KINDS:
-        # Scaled up, never down: rounding and the discount hardly change the statistics
-        scale = weight[kind] / min(weight.values())
-        for letters, count_here in counts[kind]["ngrams"].items():
-            letters = "".join(c if c in known else "|" for c in letters)
-            run, n = letters.split("|")[0], round(count_here * scale)
+        for letters, n in counts[kind]["ngrams"].items():
+            run = letters.split("|")[0]
             for k in range(1, min(len(run), options["order"]) + 1):
                 ngrams[k][tuple(symbol[c] for c in run[:k])] += n
     return packlib.Alphabet(groups), packlib.dense_tables(
@@ -427,9 +418,7 @@ def make_model(args, options):
     most = options["words"] or int((MODEL_BYTES - fixed) // 32 * 8 * 0.92)
     # word_classes takes counts: frequencies in units of 1e-12
     words = packlib.word_classes({w: round(f * 1e12) for w, f in found.items()}, 1e12, most)
-    params = {k: options[k] for k in ("lambda", "max_word_chars", "seg_min_letters")}
-    if options["rank_offset"]:
-        params["rank_offset"] = options["rank_offset"]
+    params = {k: options[k] for k in ("lambda", "max_word_chars", "seg_min_letters", "rank_offset")}
     size = packlib.write_model(args.out, "it", ["latin"], params, alphabet, tables, words=words)
     inputs = sorted([*SOURCES, *book_files()])
     present = {rel: packlib.inside(args.cache, rel) for rel in inputs}
