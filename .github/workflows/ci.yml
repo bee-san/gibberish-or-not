@@ -28,19 +28,14 @@ jobs:
       fail-fast: false
       matrix:
         v:
-          - '"1.50 1.46 1.42" --set mix=1 --set books=0.5 --set alphabet=full'
-          - '"1.50 1.46 1.42" --set mix=1 --set books=0.25 --set alphabet=full'
-          - '"1.50 1.46 1.42" --set mix=1 --set books=0.5 --set news=2 --set tatoeba=1 --set alphabet=full'
-          - '"1.50 1.46 1.42" --set mix=1 --set books=0.5 --set alphabet=full --set lambda=-2'
-          - '"1.50 1.46 1.42" --set mix=1 --set books=0.5 --set alphabet=full --set lambda=-1.5'
-          - '"1.50 1.46 1.42" --set mix=1 --set books=0.5 --set alphabet=full --set seg_min_letters=6'
-          - '"1.50 1.46 1.42" --set mix=1 --set books=0.5 --set alphabet=full --set foreign=20'
-          - '"1.50 1.46 1.42" --set mix=1 --set books=0.5 --set alphabet=full --set foreign=0'
-          - '"1.50 1.46 1.42" --set mix=1 --set books=0.5 --set alphabet=full --set accentless=0'
-          - '"1.50 1.46 1.42" --set mix=1 --set books=0.5 --set alphabet=full --set accentless=-1'
-          - '"1.46 1.42 1.38" --set mix=1 --set books=0.5'
-          - '"1.50 1.46 1.42" --set mix=0 --set books=0.5 --set alphabet=full'
-          - '"1.50 1.46 1.42" --set mix=1 --set books=0.5 --set alphabet=full --set discount=0.5'
+          - '"1.43 1.44 1.45" --set mix=1 --set books=0.5 --set alphabet=full --set seg_min_letters=6'
+          - '"1.43 1.44 1.45" --set mix=1 --set books=0.5 --set alphabet=full'
+          - '"1.40 1.41 1.43 1.44" --set mix=1 --set books=0.5'
+          - '"1.40 1.41 1.42 1.43 1.44" --set mix=1 --set books=0.5 --set seg_min_letters=6'
+          - '"1.42 1.43 1.44" --set mix=1 --set books=0.5 --set alphabet=strict --set seg_min_letters=6'
+          - '"1.42 1.43 1.44" --set mix=1 --set books=0.25 --set seg_min_letters=6'
+          - '"1.42 1.43 1.44" --set mix=1 --set books=0.5 --set tatoeba=1 --set seg_min_letters=6'
+          - '"1.42 1.43 1.44" --set mix=1 --set books=0.5 --set tatoeba=4 --set seg_min_letters=6'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
