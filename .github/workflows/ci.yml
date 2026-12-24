@@ -4,16 +4,52 @@ on:
     branches: [tmp/bench-pt]
 permissions:
   contents: read
+env:
+  RUSTFLAGS: -D warnings
 jobs:
-  data:
+  counts:
     runs-on: ubuntu-latest
-    timeout-minutes: 300
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/cache@v4
-        with: {path: data, key: pt-data-1}
+        with: {path: data, key: pt-data-2, restore-keys: pt-data-1}
       - run: |
-          python3 languages/pt/build.py fetch --cache data
-          find data -type f | sort | xargs sha256sum > sums.txt; wc -l sums.txt
-      - uses: actions/upload-artifact@v4
-        with: {name: sums, path: sums.txt}
+          echo "31a5204f790dc72a9803e16e7226f61c802ffe3eea8aaa85318f6c81adca3b51  data/gutenberg-pt/pg60194.txt" | sha256sum -c
+      - uses: actions/cache@v4
+        id: counts
+        with: {path: counts, key: "pt-counts-${{ hashFiles('tmp/counts-key') }}"}
+      - if: steps.counts.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p counts /tmp/o; time python3 languages/pt/build.py build --cache data --counts counts/counts.json --out /tmp/o | cut -c1-900
+  variant:
+    needs: counts
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        v:
+          - '"1.50 1.46 1.42" --set mix=1 --set books=0.5 --set alphabet=full'
+          - '"1.50 1.46 1.42" --set mix=1 --set books=0.25 --set alphabet=full'
+          - '"1.50 1.46 1.42" --set mix=1 --set books=0.5 --set news=2 --set tatoeba=1 --set alphabet=full'
+          - '"1.50 1.46 1.42" --set mix=1 --set books=0.5 --set alphabet=full --set lambda=-2'
+          - '"1.50 1.46 1.42" --set mix=1 --set books=0.5 --set alphabet=full --set lambda=-1.5'
+          - '"1.50 1.46 1.42" --set mix=1 --set books=0.5 --set alphabet=full --set seg_min_letters=6'
+          - '"1.50 1.46 1.42" --set mix=1 --set books=0.5 --set alphabet=full --set foreign=20'
+          - '"1.50 1.46 1.42" --set mix=1 --set books=0.5 --set alphabet=full --set foreign=0'
+          - '"1.50 1.46 1.42" --set mix=1 --set books=0.5 --set alphabet=full --set accentless=0'
+          - '"1.50 1.46 1.42" --set mix=1 --set books=0.5 --set alphabet=full --set accentless=-1'
+          - '"1.46 1.42 1.38" --set mix=1 --set books=0.5'
+          - '"1.50 1.46 1.42" --set mix=0 --set books=0.5 --set alphabet=full'
+          - '"1.50 1.46 1.42" --set mix=1 --set books=0.5 --set alphabet=full --set discount=0.5'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with: {toolchain: stable}
+      - uses: actions/cache/restore@v4
+        with: {path: counts, key: "pt-counts-${{ hashFiles('tmp/counts-key') }}", fail-on-cache-miss: true}
+      - run: mkdir -p data; bash tmp/run.sh v${{ strategy.job-index }} ${{ matrix.v }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v-${{ strategy.job-index }}
+          path: out/
