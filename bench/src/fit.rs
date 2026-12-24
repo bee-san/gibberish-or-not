@@ -587,6 +587,26 @@ fn detector_others(lang: Lang) -> Detector {
     Detector::new().languages(&others)
 }
 
+/// The positive logits to set each bucket's thresholds by in budget mode: the bucket's own,
+/// or, with fewer than [`BUCKET_GATE_MIN`], those of its whole weight group (the same
+/// weights, so the same scale). A threshold is put at a positive's logit, so a bucket with a
+/// single one gets that text's logit as its threshold and rejects most others: Turkish has
+/// one dev positive of 100-199 characters, and its pack accepted 24% of such texts.
+fn threshold_positives(pos: &[Vec<f64>]) -> Vec<Vec<f64>> {
+    let group = |b: usize| group_of(BUCKETS[b]);
+    (0..pos.len())
+        .map(|b| {
+            if pos[b].len() >= BUCKET_GATE_MIN {
+                return pos[b].clone();
+            }
+            (0..pos.len())
+                .filter(|&o| group(o) == group(b))
+                .flat_map(|o| pos[o].iter().copied())
+                .collect()
+        })
+        .collect()
+}
+
 /// Mode::Budget: per sensitivity, gate 2's allowance of new false positives on dev
 /// (`GATE2_RISE` of all dev negatives, times `targets.scale`), spent over all buckets where
 /// it buys the most recall. Negatives the other built-in packs already accept at that
@@ -624,6 +644,8 @@ fn budget_thresholds(
     for s in dev_samples.iter().filter(|s| s.label == Label::Neg) {
         bucket_neg[bucket_of(s.chars() as u32)] += 1;
     }
+    let own_pos: Vec<Vec<f64>> = dev.iter().map(|d| d.pos.clone()).collect();
+    let positives = threshold_positives(&own_pos);
     for i in 0..3 {
         let budget = GATE2_RISE[i] * n_all as f64 * targets.scale;
         // Per bucket: positives, and the negatives not already taken by the other packs
@@ -641,7 +663,7 @@ fn budget_thresholds(
                 .map(|e| e.x.iter().zip(w).map(|(a, b)| a * b).sum::<f64>())
                 .collect();
             neg.sort_by(f64::total_cmp);
-            pairs.push((dev[b].pos.clone(), neg));
+            pairs.push((positives[b].clone(), neg));
             caps.push(
                 BUCKET_CONCENTRATION
                     * GATE2_RISE[i]
@@ -683,12 +705,12 @@ fn budget_thresholds(
                     .count();
             }
         }
-        let accepted: usize = pairs
+        let accepted: usize = own_pos
             .iter()
             .zip(&t)
-            .map(|((pos, _), tb)| pos.iter().filter(|&&z| z >= *tb).count())
+            .map(|(pos, tb)| pos.iter().filter(|&&z| z >= *tb).count())
             .sum();
-        let total: usize = pairs.iter().map(|(pos, _)| pos.len()).sum();
+        let total: usize = own_pos.iter().map(Vec::len).sum();
         lines.push(format!(
             "budget {}: {new_fp} new dev false positives for a budget of {budget:.1} (split-half {half_fp}); dev recall of the pack {:.3}",
             ["High", "Medium", "Low"][i],
@@ -1067,6 +1089,21 @@ mod tests {
         let seen = buckets[0].1.iter().filter(|&&z| z >= t[0]).count();
         assert_eq!(seen, 1);
         assert!(t[0] <= 1.5 && t[0] > 1.0);
+    }
+
+    #[test]
+    fn a_bucket_with_few_positives_uses_those_of_its_weight_group() {
+        let mut pos = vec![Vec::new(); BUCKETS.len()];
+        let at = |lo: u32| BUCKETS.iter().position(|&b| b == lo).unwrap();
+        pos[at(30)] = vec![1.0; BUCKET_GATE_MIN];
+        pos[at(50)] = vec![3.0; BUCKET_GATE_MIN];
+        pos[at(100)] = vec![13.0];
+        let t = threshold_positives(&pos);
+        assert_eq!(t[at(30)], pos[at(30)]);
+        assert_eq!(t[at(50)], pos[at(50)]);
+        assert_eq!(t[at(100)].len(), BUCKET_GATE_MIN + 1);
+        assert!(t[at(100)].contains(&3.0) && !t[at(100)].contains(&1.0));
+        assert_eq!(t[at(200)], t[at(100)]);
     }
 
     #[test]
