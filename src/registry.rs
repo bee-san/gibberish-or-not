@@ -10,39 +10,18 @@ use once_cell::race::OnceBox;
 
 use crate::pack::Pack;
 
-#[allow(unused_macros)]
-macro_rules! builtin {
-    ($v:ident, $code:literal) => {
-        $v.push(Arc::new(
-            Pack::from_static(
-                include_bytes!(concat!("../languages/", $code, "/model.bin")),
-                include_str!(concat!("../languages/", $code, "/calibration.txt")),
-            )
-            .expect(concat!("the built-in ", $code, " pack is valid")),
-        ));
-    };
-}
 
 #[allow(unused_mut)]
 fn load() -> Vec<Arc<Pack>> {
+    extern crate std;
     let mut v = Vec::new();
-    // --- en ---
-    #[cfg(feature = "en")]
-    builtin!(v, "en");
-    // --- es ---
-    #[cfg(feature = "es")]
-    builtin!(v, "es");
-    // --- fr ---
-    // --- de ---
-    // --- it ---
-    // --- pt ---
-    // --- nl ---
-    // --- pl ---
-    // --- tr ---
-    // --- ru ---
-    // --- zh ---
-    // --- ja ---
-    // --- ko ---
+    let dir = std::format!("{}/languages", std::env::var("GON_ROOT").expect("GON_ROOT"));
+    let list = std::env::var("GON_LANGS").expect("GON_LANGS");
+    for code in list.split(',') {
+        let m = std::fs::read(std::format!("{dir}/{code}/model.bin")).unwrap();
+        let c = std::fs::read_to_string(std::format!("{dir}/{code}/calibration.txt")).unwrap();
+        v.push(Arc::new(Pack::from_static(Box::leak(m.into_boxed_slice()), Box::leak(c.into_boxed_str())).unwrap()));
+    }
     v
 }
 

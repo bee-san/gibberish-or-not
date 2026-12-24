@@ -30,8 +30,8 @@ impl Sample {
 
 /// The repository root (the parent of `bench/`).
 pub fn root() -> PathBuf {
-    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
-    here.parent().unwrap_or(here).to_path_buf()
+    let _ = Path::new("");
+    std::env::var("GON_ROOT").expect("GON_ROOT").into()
 }
 
 pub fn corpus_dir(version: &str) -> PathBuf {

@@ -1,0 +1,16 @@
+name: harness
+on:
+  push:
+    branches: [tmp/ja-harness]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: cargo build --locked --release -p gib-bench
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gib-bench
+          path: target/release/gib-bench
