@@ -4,12 +4,12 @@ The Spanish pack of gibberish-or-not 6.x, built under `docs/languages.md`.
 
 | file | what | size |
 |---|---|---:|
-| `model.bin` | dense 3-gram letter model over 33 letters (a–z ñ á é í ó ú ü; 37 KB) and 82,674 words in 15 frequency classes (360 KB) | 396,944 bytes |
-| `calibration.txt` | n-gram gate and pre-gate, and per length bucket the classifier's weights, score anchors and n-gram gate (`gib-bench fit --lang es`, budget mode, `--fpr-scale` 1) | 3,729 bytes |
+| `model.bin` | dense 3-gram letter model over 33 letters (a–z ñ á é í ó ú ü; 37 KB) and 82,674 words in 15 frequency classes (360 KB) | 396,952 bytes |
+| `calibration.txt` | n-gram gate and pre-gate, and per length bucket the classifier's weights, score anchors and n-gram gate (`gib-bench fit --lang es`, budget mode, `--fpr-scale` 1; gates moved with the rank offset, see "Rank offset") | 3,719 bytes |
 | `build.py` | builds `model.bin` from the data cache, deterministically | |
 | `build.json` | the build's inputs (739 files with sha256), options, counts, model size and sha256 | |
 
-Budget: 400 KB (409,600 bytes) for `model.bin` + `calibration.txt`; used 400,673 bytes.
+Budget: 400 KB (409,600 bytes) for `model.bin` + `calibration.txt`; used 400,671 bytes.
 
 ## Sources (train split only)
 
@@ -60,7 +60,24 @@ Global Voices 18.9 M, Tatoeba 2.5 M tokens).
   then each accented word's accentless spelling (`cancion`, `manana`, `tambien`) half a class
   rarer than the word itself, for text typed or deciphered without accents (classical
   ciphers keep a–z only).
-- **Parameters**: `lambda` -2.0, `max_word_chars` 16, `seg_min_letters` 5.
+- **Parameters**: `lambda` -2.0, `max_word_chars` 16, `seg_min_letters` 5, `rank_offset` 1.47.
+
+### Rank offset
+
+Changed on 2026-12-24 in the Portuguese pack's pull request (docs/languages.md, gate 4: a pack
+must not keep winning a later language's text). With the default, 1.518, Spanish still came
+before Portuguese on many short Portuguese texts and accepted them: 7% of the Portuguese dev
+positives were reported as Spanish. The offset is now 1.47, and the n-gram gates in
+`calibration.txt` are 0.0485 lower, by the same amount.
+
+Only the order of the packs changes. No sources were read again: `model.bin` has the same tables
+and words, plus the offset, and `calibration.txt` has the same weights and anchors. With Spanish
+alone, no Spanish text of the dev split gets another verdict, and 9 of all 89,624 texts do: 8
+English, French, Dutch and Portuguese ones without spaces, which score 0 instead of 0.52 to
+0.58, and a piece of junk, 0.41 instead of 0.91. `fit` run
+again would also change the weights, because it depends on which junk the other packs accept;
+that cost a 200+ character text at Medium, so it wasn't used. The numbers below are those of
+the old offset.
 
 ## Model choices (dev split)
 
