@@ -74,10 +74,9 @@ Only the order of the packs changes. No sources were read again: `model.bin` has
 and words, plus the offset, and `calibration.txt` has the same weights and anchors. With Spanish
 alone, no Spanish text of the dev split gets another verdict, and 9 of all 89,624 texts do: 8
 English, French, Dutch and Portuguese ones without spaces, which score 0 instead of 0.52 to
-0.58, and a piece of junk, 0.41 instead of 0.91. `fit` run
-again would also change the weights, because it depends on which junk the other packs accept;
-that cost a 200+ character text at Medium, so it wasn't used. The numbers below are those of
-the old offset.
+0.58, and a piece of junk, 0.41 instead of 0.91. `fit` run again would also change the weights,
+because it depends on which junk the other packs accept; that cost a 200+ character text at
+Medium, so it wasn't used. The numbers below are those of the old offset.
 
 ## Model choices (dev split)
 
