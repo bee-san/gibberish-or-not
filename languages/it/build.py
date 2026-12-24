@@ -31,7 +31,6 @@ import hashlib
 import http.client
 import json
 import os
-import pickle
 import re
 import sys
 import time
@@ -63,6 +62,7 @@ KINDS = ("books", "tatoeba", "news")
 # A word needs this many occurrences, or MIN_ONE_BLOCK if one book (or block of lines) has them all
 MIN_COUNT, MIN_ONE_BLOCK = 3, 10
 BLOCK_LINES = 10_000
+START = 40  # letters: a text that starts like an evaluation text counts as one
 MODEL_BYTES = 409_600 - 5_000  # the budget less calibration.txt, which is under 4 KB
 
 EXPORT = "tatoeba-20261219-it"
@@ -238,14 +238,33 @@ def raw_blocks(kind, cache, notes):
         yield "\n\n".join(lines[i:i + BLOCK_LINES])
 
 
+def evaluation_texts():
+    """The letters of the Italian dev and test texts, and {their first START letters: text}."""
+    starts = {}
+    for split in ("dev", "test"):
+        with open(os.path.join(REPO, "bench", "corpus", "v1", split + ".tsv"), encoding="utf-8",
+                  newline="\n") as f:
+            for row in (line.rstrip("\n").split("\t", 5) for line in f if line[0] != "#"):
+                key = packlib.letters_key(row[5])
+                if row[1:3] == ["it", "pos"] and len(key) >= START:
+                    starts[key[:START]] = f"{split} {row[4]}: {row[5][:80]}"
+    return packlib.heldout_keys(REPO, "it"), starts
+
+
 def clean_blocks(kind, cache, notes):
-    """raw_blocks without evaluation text and without paragraphs in other languages."""
-    held_out = packlib.heldout_keys(REPO, "it")
+    """raw_blocks without evaluation text (or what starts like it) and without paragraphs in
+    other languages."""
+    keys, starts = evaluation_texts()
+
+    def held_out(text):
+        key = packlib.letters_key(text)
+        return key in keys or key[:START] in starts
+
     dropped = Counter()
     for block in raw_blocks(kind, cache, notes):
         kept = []
         for paragraph in re.split(r"\n\s*\n", block):
-            if packlib.letters_key(paragraph) in held_out:
+            if held_out(paragraph):
                 dropped["heldout"] += 1
                 continue
             size, share = italian_share(paragraph)
@@ -253,7 +272,7 @@ def clean_blocks(kind, cache, notes):
                 dropped["foreign_words"] += size
                 continue
             for sentence in SENTENCE_END.split(paragraph):
-                if packlib.letters_key(sentence) in held_out:
+                if held_out(sentence):
                     dropped["heldout"] += 1
                 else:
                     kept.append(sentence)
@@ -289,40 +308,34 @@ def count(kind, cache):
                 out["lower"][part] += n * (part == written)
                 here.add(part)
         out["blocks"].update(here)
+    out["trigrams"] = Counter({"".join(t): n for t, n in out["trigrams"].items()})
     out["notes"] = notes
     return out
 
 
 def counts_of(kind, args):
     """count(), or what an earlier run with the same --counts directory kept of it."""
-    kept = args.counts and os.path.join(args.counts, kind + ".pickle")
+    kept = args.counts and os.path.join(args.counts, kind + ".json")
     if kept and os.path.exists(kept):
-        with open(kept, "rb") as f:
-            return pickle.load(f)  # NOSONAR - written by this script, for experiments
+        with open(kept, encoding="utf-8") as f:  # NOSONAR - the caller's own directory
+            return {k: v if k == "notes" else Counter(v) for k, v in json.load(f).items()}
     counts = count(kind, args.cache)
     if kept:
         os.makedirs(args.counts, exist_ok=True)
-        with open(kept, "wb") as f:
-            pickle.dump(counts, f)
+        with open(kept, "w", encoding="utf-8") as f:  # NOSONAR - the caller's own directory
+            json.dump(counts, f)
     return counts
 
 
 def audit(cache):
-    """Prints the dev and test texts whose first 40 letters occur in the training text."""
-    starts = {}
-    for split in ("dev", "test"):
-        with open(os.path.join(REPO, "bench", "corpus", "v1", split + ".tsv"), encoding="utf-8",
-                  newline="\n") as f:
-            for row in (line.rstrip("\n").split("\t", 5) for line in f if line[0] != "#"):
-                key = packlib.letters_key(row[5])
-                if row[1:3] == ["it", "pos"] and len(key) >= 40:
-                    starts[key[:40]] = f"{split} {row[4]}: {row[5][:80]}"
+    """Prints the dev and test texts whose first letters occur anywhere in the training text."""
+    starts = evaluation_texts()[1]
     print(f"{len(starts)} starts of dev and test texts")
     for kind in KINDS:
         notes = {"books_used": [], "books_skipped": [], "dropped": {}}
         for i, text in enumerate(clean_blocks(kind, cache, notes)):
             run = packlib.letters_key(text)
-            for hit in sorted({run[j:j + 40] for j in range(len(run) - 39)} & starts.keys()):
+            for hit in sorted({run[j:j + START] for j in range(len(run))} & starts.keys()):
                 print(f"{kind}, book {notes['books_used'][i]}" if kind == "books"
                       else f"{kind}, block {i}", "has", starts[hit])
         print(f"{kind}: searched, {notes['dropped']}")
@@ -336,7 +349,7 @@ def letter_model(counts, options):
     ngrams = [Counter() for _ in range(4)]
     for kind in KINDS:
         for trigram, n in counts[kind]["trigrams"].items():
-            run = "".join(trigram).split("|")[0]
+            run = trigram.split("|")[0]
             for k in range(1, len(run) + 1):
                 ngrams[k][tuple(symbol[c] for c in run[:k])] += n
     return packlib.Alphabet(groups), packlib.dense_tables(ngrams, len(groups), 3,
