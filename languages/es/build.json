@@ -2965,7 +2965,7 @@
   "hbits": "7,11,14,16,16",
   "hbackoff": -1.0,
   "rank_offset": 1.52,
-  "dense_rank_offset": 0.0,
+  "dense_rank_offset": 1.47,
   "max_words": 0,
   "min_count": 3,
   "min_count_one_source": 10,
@@ -3788,11 +3788,12 @@
  "distinct_words": 667038,
  "word_candidates": 243280,
  "words_kept": 82674,
- "model_bytes": 396944,
- "model_sha256": "028d18cb336ae4e1f34670f6bdb7c5498a2d23e33f43a9361edb56f0554c6693",
+ "model_bytes": 396952,
+ "model_sha256": "348ce8dc243cf3b2fb1126f0ac2eabb60c4c88d89062fe699e9467badbccfeff",
  "params": {
   "lambda": -2.0,
   "max_word_chars": 16,
-  "seg_min_letters": 5
+  "seg_min_letters": 5,
+  "rank_offset": 1.47
  }
 }

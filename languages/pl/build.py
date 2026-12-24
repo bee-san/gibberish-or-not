@@ -27,6 +27,7 @@ import argparse
 import bz2
 import gzip
 import hashlib
+import itertools
 import json
 import pathlib
 import pickle
@@ -45,11 +46,11 @@ sys.path.insert(0, str(ROOT / "languages" / "common"))
 import packlib  # noqa: E402
 
 SETTINGS = {
-    "alphabet": "folded",  # folded: ą as a, ć as c ...: 26 symbols; or polish: 35; native: 33
+    "alphabet": "own",  # one of ALPHABETS
     "tatoeba": 1.0,  # the weights of the kinds of text in a word's frequency
     "books": 1.0,
     "news": 1.0,
-    "plain": 0.3,  # frequency of the spelling without ą ć ę ..., as a part of the word's own
+    "plain": 0.2,  # frequency of the spelling without ą ć ę ..., as a part of the word's own
     "foreign": 50.0,  # leaves out words so many times more frequent in English (0: none)
     "words": 0,  # 0: as many as the budget has room for
     "lambda": -2.0,
@@ -91,10 +92,12 @@ LATIN = "abcdefghijklmnopqrstuvwxyz"
 NATIVE = dict(zip("ąćęłńóśźż", "acelnoszz"))
 LETTERS = frozenset(LATIN) | NATIVE.keys()
 PLAIN = str.maketrans(NATIVE)
-ALPHABETS = {  # of the 3-grams; the words keep every letter
-    "folded": [c + "".join(p for p, base in NATIVE.items() if base == c) for c in LATIN],
-    "polish": [*LATIN, *NATIVE],
-    "native": [*(c for c in LATIN if c not in "qvx"), "qvx", *NATIVE],
+FOLDED = [c + "".join(p for p, base in NATIVE.items() if base == c) for c in LATIN]
+ALPHABETS = {  # the letters each symbol of the 3-grams stands for; the words keep every letter
+    "own": [group for group in FOLDED if group not in "qvx"],  # Polish has no q, v, x: 23
+    "folded": FOLDED,  # ą as a, ć as c ...: 26
+    "polish": [*LATIN, *NATIVE],  # 35
+    "native": [*(c for c in LATIN if c not in "qvx"), "qvx", *NATIVE],  # 33
 }
 ONE_LETTER_WORDS = frozenset("aiouwz")
 ROMAN = re.compile("[ivxlcdm]+")
@@ -416,7 +419,7 @@ def letter_tables(grams, groups):
     by_length = [Counter() for _ in range(4)]
     for table in grams.values():
         for gram, n in table.items():
-            run = tuple(symbol[c] for c in gram.partition(" ")[0])
+            run = tuple(symbol[c] for c in itertools.takewhile(symbol.__contains__, gram))
             for length in range(1, len(run) + 1):
                 by_length[length][run[:length]] += n
     return packlib.dense_tables(by_length, len(groups), 3)

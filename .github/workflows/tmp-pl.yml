@@ -42,14 +42,14 @@ jobs:
         run: |
           mkdir out
           target/release/gib-bench --corpus v1 --split dev --no-latency --examples 60 > out/dev.txt
-          target/release/gib-bench --corpus v1 --split dev --no-latency --langs en,es,fr,de > out/dev_without.txt
+          target/release/gib-bench --corpus v1 --split dev --no-latency --langs en,es,fr,de,pt,nl > out/dev_without.txt
           target/release/gib-bench gate | tail -2
       - name: test split, once
         if: github.run_attempt == 1
         run: |
           date -u; sha256sum languages/pl/model.bin languages/pl/calibration.txt
           target/release/gib-bench --corpus v1 --split test --no-latency > out/test.txt
-          target/release/gib-bench --corpus v1 --split test --no-latency --langs en,es,fr,de > out/test_without.txt
+          target/release/gib-bench --corpus v1 --split test --no-latency --langs en,es,fr,de,pt,nl > out/test_without.txt
           cp *.txt out/
       - if: always()
         uses: actions/upload-artifact@v4

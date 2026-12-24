@@ -1,12 +1,12 @@
 {
- "model_sha256": "696edeea3bf98680d345b32d1be9a17aa44bf92fc697f5ab527dc50d8da224d7",
- "model_bytes": 404584,
+ "model_sha256": "d9977c8da4fc05afddf87be298b77d2e3669d90900e0ddd524de032756bf9a21",
+ "model_bytes": 404568,
  "settings": {
-  "alphabet": "folded",
+  "alphabet": "own",
   "tatoeba": 1.0,
   "books": 1.0,
   "news": 1.0,
-  "plain": 0.3,
+  "plain": 0.2,
   "foreign": 50.0,
   "words": 0,
   "lambda": -2.0,
@@ -14,9 +14,9 @@
   "seg_min_letters": 6,
   "rank_offset": 0.0
  },
- "words": 88743,
- "words_to_pick_from": 431890,
- "words_without_polish_letters_added": 12902,
+ "words": 90027,
+ "words_to_pick_from": 431885,
+ "words_without_polish_letters_added": 9926,
  "words_read": {
   "tatoeba": 286614,
   "books": 29667984,
