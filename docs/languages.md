@@ -227,6 +227,11 @@ writes the gates that keep junk cheap: a `pregate` (below every train and dev po
 20 positives (below its lowest, by 0.3). No train or dev positive of yours is under them,
 by construction.
 
+A bucket with fewer than 20 dev positives (Turkish and Korean have one or none of 100+
+characters) gets its thresholds from the dev positives of its whole weight group, which
+has the same weights. The dev figures say little about such a bucket: check it on texts of
+your own.
+
 Build your pack with every pack already on main compiled in, and refit after rebasing
 onto a main that gained a language. `--fpr-scale` multiplies the budget (default 1).
 Leave it at 1 unless your measurements say otherwise, and say why in your README.
