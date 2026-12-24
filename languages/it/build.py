@@ -45,9 +45,10 @@ import packlib  # noqa: E402
 
 OPTIONS = {
     "letters": "plain",  # which of LETTER_SETS
+    "order": 4,  # of the letter model
     "discount": 0.75,
     "words": 0,  # how many; 0 fills the size budget
-    "mixed": 1,  # 1: the letter model weighs the kinds of source as the words do; 0: by size
+    "mixed": 0,  # 1: the letter model weighs the kinds of source as the words do; 0: by size
     "books": 1.0,  # weights of the three kinds of source in the frequencies
     "tatoeba": 1.0,
     "news": 1.0,
@@ -92,6 +93,11 @@ LETTER_SETS = {
     "accent": list(BASIC) + ["".join(ACCENTED.values())],
     # The 21 letters of the Italian alphabet, and one symbol for the letters of loan words: 22
     "short": [c + ACCENTED.get(c, "") for c in BASIC if c not in "jkwxy"] + ["jkwxy"],
+    # The loan letters as the Italian ones they sound like: 21
+    "sounds": [c + ACCENTED.get(c, "") + {"i": "jy", "c": "k", "v": "w", "s": "x"}.get(c, "")
+               for c in BASIC if c not in "jkwxy"],
+    # The loan letters foreign: 21
+    "native": [c + ACCENTED.get(c, "") for c in BASIC if c not in "jkwxy"],
 }
 KNOWN = set(BASIC).union(*ACCENTED.values())
 WITHOUT_ACCENTS = {ord(x): c for c, xs in ACCENTED.items() for x in xs}
@@ -284,18 +290,18 @@ def clean_blocks(kind, cache, notes):
 # ----------------------------------------------------------------------------- counting --
 
 def count(kind, cache):
-    """{"trigrams", "words", "blocks", "lower", "elided", "notes"} of one kind of source.
+    """{"ngrams", "words", "blocks", "lower", "elided", "notes"} of one kind of source.
 
-    Every letter starts one trigram, with `|` after the end of a run, so the trigrams have the
-    shorter n-grams in them. `blocks` is in how many blocks a word is (book or lines), `lower`
+    Every letter starts one 4-gram, with `|` after the end of a run, so the 4-grams have the
+    shorter ones in them. `blocks` is in how many blocks a word is (book or lines), `lower`
     how often it is written in lower case."""
     notes = {"books_used": [], "books_skipped": [], "dropped": {}}
-    out = {k: Counter() for k in ("trigrams", "words", "blocks", "lower", "elided")}
+    out = {k: Counter() for k in ("ngrams", "words", "blocks", "lower", "elided")}
     letters, forms = LetterMap(), {}
     for text in clean_blocks(kind, cache, notes):
         chunks = ["\n" if NEUTRAL.search(c) else c for c in text.split()]
-        run = "".join("||" if c == "\n" else c.translate(letters) for c in chunks) + "||"
-        out["trigrams"].update(zip(run, run[1:], run[2:]))
+        run = "".join("|" if c == "\n" else c.translate(letters) for c in chunks) + "|||"
+        out["ngrams"].update(zip(run, run[1:], run[2:], run[3:]))
         here = set()
         for token, n in Counter(packlib.WORD_RE.findall(" ".join(chunks))).items():
             if token not in forms:
@@ -309,7 +315,7 @@ def count(kind, cache):
                 out["lower"][part] += n * (part == written)
                 here.add(part)
         out["blocks"].update(here)
-    out["trigrams"] = Counter({"".join(t): n for t, n in out["trigrams"].items()})
+    out["ngrams"] = Counter({"".join(g): n for g, n in out["ngrams"].items()})
     out["notes"] = notes
     return out
 
@@ -346,19 +352,21 @@ def audit(cache):
 
 def letter_model(counts, options):
     groups = LETTER_SETS[options["letters"]]
+    known = set("".join(groups)) | {"|"}
     symbol = {c: i for i, group in enumerate(groups) for c in group}
-    ngrams = [Counter() for _ in range(4)]
-    weight = {k: options[k] / counts[k]["trigrams"].total() if options["mixed"] else 1.0
+    ngrams = [Counter() for _ in range(options["order"] + 1)]
+    weight = {k: options[k] / counts[k]["ngrams"].total() if options["mixed"] else 1.0
               for k in KINDS}
     for kind in KINDS:
         # Scaled up, never down: rounding and the discount hardly change the statistics
         scale = weight[kind] / min(weight.values())
-        for trigram, count_here in counts[kind]["trigrams"].items():
-            run, n = trigram.split("|")[0], round(count_here * scale)
-            for k in range(1, len(run) + 1):
+        for letters, count_here in counts[kind]["ngrams"].items():
+            letters = "".join(c if c in known else "|" for c in letters)
+            run, n = letters.split("|")[0], round(count_here * scale)
+            for k in range(1, min(len(run), options["order"]) + 1):
                 ngrams[k][tuple(symbol[c] for c in run[:k])] += n
-    return packlib.Alphabet(groups), packlib.dense_tables(ngrams, len(groups), 3,
-                                                          discount=options["discount"])
+    return packlib.Alphabet(groups), packlib.dense_tables(
+        ngrams, len(groups), options["order"], discount=options["discount"])
 
 
 def frequencies(counts, field, options):
@@ -430,8 +438,8 @@ def make_model(args, options):
                   "words_to_choose_from": len(found)},
         "options": options,
         "words_counted": {kind: counts[kind]["words"].total() for kind in KINDS},
-        "letters_counted": {kind: sum(n for t, n in counts[kind]["trigrams"].items()
-                                      if t[0] != "|") for kind in KINDS},
+        "letters_counted": {kind: sum(n for g, n in counts[kind]["ngrams"].items()
+                                      if g[0] != "|") for kind in KINDS},
         "books_used": len(counts["books"]["notes"]["books_used"]),
         "books_skipped": counts["books"]["notes"]["books_skipped"],
         "dropped": {k: v for kind in KINDS for k, v in counts[kind]["notes"]["dropped"].items()},
