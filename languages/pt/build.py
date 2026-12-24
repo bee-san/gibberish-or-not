@@ -38,6 +38,7 @@ import unicodedata
 import urllib.error
 import urllib.request
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from xml.etree import ElementTree
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -47,6 +48,7 @@ import packlib  # noqa: E402
 
 OPTIONS = {
     "alphabet": "nasal",  # a key of ALPHABETS
+    "mix": 0,
     "discount": 0.75,
     # How much each kind of source counts in a word's frequency
     "tatoeba": 2.0,
@@ -71,7 +73,11 @@ ALPHABETS = {
     # The accents that only mark stress folded into their vowel
     "nasal": ["aáàâ", *"bcd", "eéèê", *"fgh", "iíì", *"jklmn", "oóòô", *"pqrst", "uúùü",
               *"vwxyzãõç"],
-    # The nasal vowels too
+    # The same, with è ì ò ù as foreign letters: French and Italian have them, Portuguese only
+    # had them in a few old spellings
+    "strict": ["aáàâ", *"bcd", "eéê", *"fgh", "ií", *"jklmn", "oóô", *"pqrst", "uúü",
+               *"vwxyzãõç"],
+    # The nasal vowels folded too
     "cedilla": ["aáàâã", *"bcd", "eéèê", *"fgh", "iíì", *"jklmn", "oóòôõ", *"pqrst", "uúùü",
                 *"vwxyzç"],
 }
@@ -90,13 +96,14 @@ ROMAN = re.compile(r"[ivxlcdm]{2,}")
 # Frequent words by which to tell the language of a paragraph
 MARKS = {
     "pt": "o os as um uma uns do dos da das no na nos nas ao aos à às á ás pelo pela e é em não "
-          "com por mais mas foi são está ser ter tem seu sua eu você ele ela elle isso isto que",
+          "com por mais mas foi são está ser ter tem seu sua eu você ele ela elle isso isto que "
+          "de para se me te lhe esse essa este esta muito já só até também nós era",
     "en": "the of and to is that it for was are with his they be at have this from by not but "
           "what all were we when your can there an which their will would she he him her you my",
     "es": "el los las un una unos del al y es en no con por más pero fue son está ser su sus yo "
-          "usted él ella eso esto lo le les muy hay la que como hasta donde",
+          "usted él ella eso esto lo le les muy hay la que como hasta donde de para se me te",
     "fr": "le les la un une des du au aux et est en ne pas avec par plus mais sont être son sa ses "
-          "je vous il elle ce cette dans que qui nous sur pour",
+          "je vous il elle ce cette dans que qui nous sur pour de se me te",
     "it": "il lo la gli le i di del della e è in non con per più ma era sono essere suo sua io "
           "che un una al alla dei nel si ha questo quello come anche",
     "la": "et in est non ad cum sed ut ex ab per quod qui quae sunt esse ejus eius nec enim autem",
@@ -158,22 +165,31 @@ def fetch(cache):
     wanted = dict(FILES)
     for rel in book_files():
         wanted[rel] = BOOK_URL.format(re.search(r"\d+", os.path.basename(rel))[0])
-    for rel, url in wanted.items():
-        path = packlib.inside(cache, rel)
-        data = None if os.path.exists(path) else get(url)
-        if data is not None:
-            os.makedirs(os.path.dirname(path), exist_ok=True)  # NOSONAR - inside the cache
-            with open(path + ".new", "wb") as f:  # NOSONAR - inside the cache
-                f.write(data)
-            os.replace(path + ".new", path)  # NOSONAR - inside the cache
-        elif not os.path.exists(path):
-            print("no file:", url, file=sys.stderr)
+
+    def one(item):
+        path = packlib.inside(cache, item[0])
+        if os.path.exists(path):
+            return
+        data = get(item[1])
+        if data is None:
+            print("no file:", item[1], file=sys.stderr)
+            return
+        os.makedirs(os.path.dirname(path), exist_ok=True)  # NOSONAR - inside the cache
+        with open(path + ".new", "wb") as f:  # NOSONAR - inside the cache
+            f.write(data)
+        os.replace(path + ".new", path)  # NOSONAR - inside the cache
+
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(one, wanted.items()))
 
 
 def people(field):
     """The names in a catalog row's Authors, without dates and roles."""
-    names = (re.sub(r"\[.*|,[^,]*\d.*", "", person).strip(" ,") for person in field.split(";"))
-    return {name for name in names if name not in ("", "Anonymous", "Unknown", "Various")}
+    names = set()
+    for person in field.split(";"):
+        parts = (part.strip() for part in person.partition("[")[0].split(","))
+        names.add(", ".join(part for part in parts if part and not re.search(r"\d", part)))
+    return names - {"", "Anonymous", "Unknown", "Various"}
 
 
 def choose_books(catalog):
@@ -231,11 +247,12 @@ def prose(wikitext):
     while before != text:  # templates and tables, the innermost first
         before, text = text, re.sub(r"\{\{[^{}]*\}\}|\{\|[^{}]*\|\}", "", text)
     text = re.sub(r"\[\[(?:[^\[\]|]*\|)?([^\[\]|]*)\]\]", r"\1", text)
-    text = re.sub(r"\[\w+://[^\s\]]*([^\]]*)\]", r"\1", text)
+    text = re.sub(r"\[\w+://([^\]]*)\]", lambda link: link[1].partition(" ")[2], text)
     text = html.unescape(re.sub(r"<[^<>]*>|'{2,}", "", text))
-    for line in text.split("\n"):
-        if re.match(r"[^\W\d_]|[\"“«—]", line) and re.search(r"[.!?][\"”»]?\s*$", line):
-            if not re.search(r"[|{}\[\]=]", line):
+    for line in map(str.strip, text.split("\n")):
+        if (line[:1].isalpha() or line[:1] in tuple("\"“«—")) and line.rstrip("\"”»")[-1:] in tuple(".!?"):
+            # Not the links to other languages, `es:Acusado de ...`, or what is left of a table
+            if not re.match(r"[a-z]{2,3}:", line) and not re.search(r"[|{}\[\]=]", line):
                 yield line
 
 
@@ -271,42 +288,59 @@ def is_foreign(paragraph):
     return len(tokens) >= 6 and max(marks, key=marks.get) != "pt"
 
 
-def holds_evaluation_text(paragraph, held, windows):
-    """Is it, or one of its sentences, a dev or test text, or is a long one inside it?"""
-    letters = packlib.letters_key(paragraph)
-    if letters in held or any(letters[i:i + WINDOW] in windows
-                              for i in range(len(letters) - WINDOW + 1)):
-        return True
-    return any(packlib.letters_key(s) in held for s in SENTENCE.split(paragraph))
+class Letters(dict):
+    """For str.translate: `choose(letter)` for a letter, in lower case, and nothing for any
+    other character but `|`."""
+
+    def __init__(self, choose):
+        super().__init__({ord("|"): "|"})
+        self.choose = choose
+
+    def __missing__(self, code):
+        char = chr(code)
+        self[code] = value = self.choose(char.lower()) if char.isalpha() else None
+        return value
+
+
+LOWER = Letters(str)
+# `|` for a letter that isn't Portuguese: the n-grams stop there
+SYMBOLS = Letters(lambda lower: lower[0] if lower[0] in LETTERS else "|")
+
+
+def evaluation_texts():
+    """The letters of the dev and test texts, and {piece: windows}: the first WINDOW letters of
+    the long ones, by every piece of half that length in them."""
+    held = packlib.heldout_keys(ROOT, "pt")
+    pieces = {}
+    for window in sorted({key[:WINDOW] for key in held if len(key) >= WINDOW}):
+        for i in range(WINDOW // 2 + 1):
+            pieces.setdefault(window[i:i + WINDOW // 2], []).append(window)
+    return held, pieces
+
+
+def holds_evaluation_text(paragraph, held, pieces):
+    """Is it, or one of its sentences, a dev or test text, or does a long one start inside it?
+    Wherever a window is, one of its pieces starts at a multiple of the piece's length."""
+    letters = paragraph.translate(LOWER)
+    half = WINDOW // 2
+    return (letters in held
+            or any(window in letters for i in range(0, len(letters) - half + 1, half)
+                   for window in pieces.get(letters[i:i + half], ()))
+            or any(sentence.translate(LOWER) in held for sentence in SENTENCE.split(paragraph)))
 
 
 # --------------------------------------------------------------------------- counting --
 
-class Symbols(dict):
-    """For str.translate: a letter of the alphabet in lower case, `|` for any other letter
-    (the n-grams stop there), nothing for the rest."""
-
-    def __missing__(self, code):
-        char = chr(code)
-        lower = char.lower()[0]
-        value = lower if lower in LETTERS else "|" if char.isalpha() or char == "|" else None
-        self[code] = value
-        return value
-
-
-SYMBOLS = Symbols()
-
-
 def tally(document):
     """The counts of one document. JSON-friendly: {"3": {"ção": 12, ...}, "words": ...}."""
-    name, paragraphs, cache, held, windows = document
+    name, paragraphs, cache, held, pieces = document
     if paragraphs is None:
         paragraphs = read_book(packlib.inside(cache, name))
         if isinstance(paragraphs, str):
             return {"skipped": {f"{name}: {paragraphs}": 1}}
     kept, stats = [], Counter()
     for p in paragraphs:
-        reason = ("evaluation" if holds_evaluation_text(p, held, windows)
+        reason = ("evaluation" if holds_evaluation_text(p, held, pieces)
                   else "foreign" if is_foreign(p) else None)
         stats[reason or "paragraphs"] += 1
         if not reason:
@@ -327,17 +361,16 @@ def tally(document):
 
 def count(cache, jobs):
     """{kind: counts} of the Portuguese sources, and the other languages' word frequencies."""
-    held = packlib.heldout_keys(ROOT, "pt")
-    windows = {key[:WINDOW] for key in held if len(key) >= WINDOW}
+    evaluation = evaluation_texts()
     result = {}
     with multiprocessing.Pool(jobs) as pool:
         for kind in ("tatoeba", "books", "news"):
             total = result[kind] = {}
-            work = ((*d, cache, held, windows) for d in documents(kind, cache))
+            work = ((*d, cache, *evaluation) for d in documents(kind, cache))
             for counts in pool.imap(tally, work):
                 for table, rows in counts.items():
                     total.setdefault(table, Counter()).update(rows)
-            print(kind, dict(total["stats"]), *total.get("skipped", ()), sep="\n  ", flush=True)
+            print(kind, dict(total["stats"]), file=sys.stderr)
     for language in ("eng", "spa", "fra"):
         words = Counter()
         for text in tatoeba(cache, language):
@@ -349,12 +382,18 @@ def count(cache, jobs):
 # ------------------------------------------------------------------------------ model --
 
 def letter_model(counts, options):
+    """The n-gram tables, from counts in the proportions of the word frequencies."""
     alphabet = packlib.Alphabet(ALPHABETS[options["alphabet"]])
+    kinds = [(counts[k], options[k]) for k in ("tatoeba", "books", "news") if options[k]]
+    everything = sum(sum(c["1"].values()) for c, _ in kinds)
+    weights = sum(weight for _, weight in kinds)
     grams = [Counter() for _ in range(ORDER + 1)]
-    for kind in ("tatoeba", "books", "news"):
+    for c, weight in kinds:
+        times = weight / weights * everything / sum(c["1"].values()) if options["mix"] else 1
         for n in range(1, ORDER + 1):
-            for gram, c in counts[kind][str(n)].items():
-                grams[n][tuple(alphabet.map[x] for x in gram)] += c
+            for gram, seen in c[str(n)].items():
+                if alphabet.map.keys() >= set(gram):
+                    grams[n][tuple(alphabet.map[x] for x in gram)] += math.ceil(seen * times)
     return alphabet, packlib.dense_tables(grams, alphabet.size, ORDER, options["discount"])
 
 
@@ -366,10 +405,11 @@ def frequencies(counts, options):
     sizes = [weight / weights / sum(c["words"].values()) for c, weight in kinds]
     others = [(counts[x], sum(counts[x].values())) for x in ("eng", "spa", "fra")]
     good, foreign = {}, set()
+    letters = set("".join(ALPHABETS[options["alphabet"]]))
     for word in sorted(set().union(*(c["words"] for c, _ in kinds))):
         n, capitals, places = (sum(c[table].get(word, 0) for c, _ in kinds)
                                for table in ("words", "capitals", "documents"))
-        if n < options["rare" if places > 1 else "rare_alone"] or not LETTERS.issuperset(word):
+        if n < options["rare" if places > 1 else "rare_alone"] or not letters.issuperset(word):
             continue
         if packlib.is_letter_run(word) or (len(word) == 1 and word not in ONE_LETTER):
             continue
