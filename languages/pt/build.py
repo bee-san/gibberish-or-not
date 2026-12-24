@@ -90,8 +90,9 @@ ORDER = 3
 BUDGET = 409_600 - 5_000  # docs/languages.md; calibration.txt takes the rest
 
 WORD = re.compile(r"[^\W\d_]+")
-# What the library takes for an identifier: not scored, and it breaks the letters around it
-IDENTIFIER = re.compile(r"\S*(?:\d|://|@)\S*")
+# In a chunk that the library takes for an identifier: not scored, and it breaks the letters
+# around it
+IDENTIFIER = re.compile(r"\d|://|@")
 SENTENCE = re.compile(r"(?<=[.!?…:;])\s+")
 WINDOW = 40  # letters of a dev or test text that no training paragraph may have in a row
 ONE_LETTER = frozenset("aeoàáéód")  # d: d'água
@@ -343,12 +344,15 @@ def tally(document):
             return {"skipped": {f"{name}: {paragraphs}": 1}}
     kept, stats = [], Counter()
     for p in paragraphs:
-        reason = ("evaluation" if holds_evaluation_text(p, held, pieces)
-                  else "foreign" if is_foreign(p) else None)
-        stats[reason or "paragraphs"] += 1
-        if not reason:
-            kept.append(IDENTIFIER.sub("|", p))
-    text = "|".join(kept)
+        if holds_evaluation_text(p, held, pieces):
+            stats["evaluation"] += 1
+        elif is_foreign(p):
+            stats["foreign"] += 1
+        else:
+            stats["paragraphs"] += 1
+            kept += ("|" if IDENTIFIER.search(chunk) else chunk for chunk in p.split())
+            kept.append("|")
+    text = " ".join(kept)
     letters = text.translate(SYMBOLS)
     out = {"stats": stats}
     for n in range(1, ORDER + 1):
