@@ -1,7 +1,7 @@
 # gib-bench gate --write --lang fr: dev-split recall with every language compiled in
-fr	Low	all	recall	0.959097
+fr	Low	all	recall	0.959803
 fr	Low	1-9	recall	0.809322
-fr	Low	10-19	recall	0.978495
+fr	Low	10-19	recall	0.982079
 fr	Low	20-49	recall	0.992523
 fr	Low	50-199	recall	0.994236
 fr	Low	200+	recall	0.952381

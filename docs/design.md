@@ -237,6 +237,10 @@ it is a second opinion.
 - Every pack on main passes gates 2 and 4 with its calibration as it is: left out one at a
   time, none adds more than 4 / 8 / 29 false positives (4 / 9 / 30 before). Adding Italian (2 /
   5 / 18) costs no other language a text overall.
+- Time, median of five alternating rounds on one GitHub runner, p50 / p99: 7 packs 2.7 / 18.2 µs
+  before and 2.8 / 19.5 now; with Italian 2.8 / 18.5; `--langs en --synthetic 12` 2.9 / 15.1 both
+  times. On a faster runner everything takes about half as long (7 packs: 1.2 / 11.5 before). The
+  p50 is near its budget of 3 µs on the slower ones, so compare with main on the same host.
 - Not every text gains. A wrong pack that now gets the full pass can rank first and reject:
   with 9 packs `Zagon marchewki.` (pl) and `fall'n tip tip tap` (an English line in the German
   slice) are lost.

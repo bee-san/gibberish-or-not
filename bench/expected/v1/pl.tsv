@@ -11,9 +11,9 @@ pl	Medium	10-19	recall	0.973422
 pl	Medium	20-49	recall	0.994614
 pl	Medium	50-199	recall	0.996390
 pl	Medium	200+	recall	0.956522
-pl	High	all	recall	0.981118
+pl	High	all	recall	0.981845
 pl	High	1-9	recall	0.931507
 pl	High	10-19	recall	0.976744
-pl	High	20-49	recall	0.994614
+pl	High	20-49	recall	0.996409
 pl	High	50-199	recall	1.000000
 pl	High	200+	recall	0.956522

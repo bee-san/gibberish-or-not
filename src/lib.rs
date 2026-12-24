@@ -327,9 +327,8 @@ impl Detector {
             }
         }
         // The full n-gram pass ranks them. Of a long text, only the best TOP_K (or TOP_K_SHORT)
-        // within
-        // RANK_WINDOW of the best are looked at; short texts get all (their ranks are noisy,
-        // and they are cheap).
+        // within RANK_WINDOW of the best are looked at; texts under ALL_PACKS_BELOW_LETTERS
+        // get all (their ranks are noisy, and they are cheap).
         let mut candidates: Vec<(&Pack, model::NgramPass, f32)> = packs
             .iter()
             .filter_map(|&(p, _)| {
