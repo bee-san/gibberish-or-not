@@ -26,6 +26,8 @@ jobs:
         run: time python3 languages/it/build.py --cache /tmp/data --counts /tmp/counts --out /tmp/m.bin && ls -la /tmp/counts
       - if: steps.n.outputs.cache-hit != 'true'
         run: time python3 languages/it/build.py audit --cache /tmp/data
+      - uses: actions/upload-artifact@v4
+        with: {name: counts, path: /tmp/counts, retention-days: 3}
   exp:
     needs: data
     runs-on: ubuntu-latest
