@@ -5,11 +5,11 @@ The Dutch pack of gibberish-or-not 6.x, built under `docs/languages.md`.
 | file | what | size |
 |---|---|---:|
 | `model.bin` | dense 3-gram letter model over 32 letters (a–z é ë ï è ö ü; 34 KB) and 85,169 words in 15 frequency classes | 404,560 bytes |
-| `calibration.txt` | written by `gib-bench fit --lang nl` (budget mode, `--fpr-scale` 1) | 3,719 bytes |
+| `calibration.txt` | written by `gib-bench fit --lang nl` (budget mode, `--fpr-scale` 1) | 3,734 bytes |
 | `build.py` | builds `model.bin` from the data cache, deterministically | |
 | `build.json` | options, what was read, model size and sha256, and the sha256 of the 955 input files | |
 
-`model.bin` and `calibration.txt` are 408,279 bytes together; the budget is 409,600.
+`model.bin` and `calibration.txt` are 408,294 bytes together; the budget is 409,600.
 
 ## Sources (train split only)
 
@@ -59,12 +59,13 @@ spellings; the other three sources are modern Dutch.
 - **Spellings without accents** (`financiele`), half a class rarer than the word.
 - **No English words**: 2,243 words more than 50 times as frequent in English Tatoeba sentences as
   in the Dutch sources (`the`, `with`) are left out.
-- **Parameters**: `lambda` -1.5, `max_word_chars` 16, `seg_min_letters` 5, `rank_offset` 1.4.
+- **Parameters**: `lambda` -1.5, `max_word_chars` 16, `seg_min_letters` 5, `rank_offset` 1.42.
 
 ## Model choices (dev split)
 
 Every row: `build.py` with the options given, then `gib-bench fit` in budget mode, measured on
-corpus v1 dev with en + es + fr + de + nl against the same without nl. "New FPs" is the change in
+corpus v1 dev with en + es + fr + de + nl against the same without nl (Portuguese landed
+later, see the last table). "New FPs" is the change in
 shared false positives, "as nl" the share of accepted Dutch reported as Dutch. The CI gate also
 fails when a shipped language loses more than 0.2 points of recall in one length bucket, which is
 one or two texts. One dev sample is 0.07 points of recall, so differences under about 0.3 points
@@ -112,7 +113,25 @@ Both together, with strict:
 | -1.5, u, 1.42 | 96.4 / 98.3 / 99.4 | 0 / +1 / +11 | 96.1% | de loses texts in 3 buckets |
 | -1.5, none, 1.40 | 96.4 / 98.5 / 99.5 | -1 / +2 / +12 | 95.6% | ok |
 | -1.5, u t, 1.40 | 96.4 / 98.4 / 99.5 | 0 / +2 / +11 | 95.6% | ok |
-| **-1.5, u t s, 1.40** (shipped) | 96.5 / 98.7 / 99.6 | -1 / +2 / +11 | 95.6% | ok |
+| **-1.5, u t s, 1.40** | 96.5 / 98.7 / 99.6 | -1 / +2 / +11 | 95.6% | ok |
+
+After Portuguese landed (f4e6d17 → 73f271e), with en + es + fr + de + pt, `lambda` -1.5 and `u t s`
+unless the row says otherwise. Every row loses `John est en deuil.` at Low, a French sentence that
+was accepted as English with 0.903 (Dutch pushes English out of the three candidates and scores it
+0.88). `fr.tsv` in `bench/expected/v1` is written again for it; as many French texts are gained as
+lost.
+
+| `rank_offset` | nl recall L/M/H | new FPs L/M/H | as nl | other texts lost in the CI gate |
+|---|---|---|---:|---|
+| 1.38 | 96.3 / 98.5 / 99.6 | +4 / +12 / +26 | 94.8% | 1 fr |
+| 1.40 | 96.4 / 98.7 / 99.5 | +1 / +9 / +24 | 95.7% | none |
+| **1.42** (shipped) | 96.8 / 98.8 / 99.5 | +2 / +8 / +22 | 96.2% | none |
+| 1.44 | 96.5 / 98.8 / 99.6 | +2 / +8 / +25 | 97.2% | none |
+| 1.46 | 96.4 / 98.6 / 99.6 | +2 / +7 / +22 | 97.5% | 1 fr |
+| 1.42, `lambda` -1.75 | 96.7 / 98.8 / 99.6 | +2 / +8 / +21 | 96.3% | none |
+| 1.42, `single` u | 96.4 / 98.3 / 99.4 | +2 / +8 / +24 | 96.3% | none |
+| 1.42, `single` u t | 96.7 / 98.8 / 99.6 | +2 / +9 / +23 | 96.3% | none |
+| 1.42, `seg_min_letters` 6 | 96.7 / 98.8 / 99.5 | +2 / +8 / +20 | 96.3% | none |
 
 What decided it:
 
@@ -127,59 +146,63 @@ What decided it:
 
 ## Numbers
 
-Framework f4e6d17, 2026-12-24. `build.py` ran twice, with other hash seeds and numbers of
-processes, and gave the same `model.bin` and `build.json`. `fit`: 31 / 11 / 2 new dev false
-positives at High / Medium / Low for a budget of 35.4 / 14.2 / 7.1.
+Framework 73f271e (en, es, fr, de, pt), 2026-12-24. `build.py` ran four times, with other hash seeds
+and numbers of processes: three times with `rank_offset` 1.4, for the same `model.bin` and
+`build.json`, and once with 1.42, for the same `model.bin` as in the table above. `fit`: 28 / 10 / 3
+new dev false positives at High / Medium / Low for a budget of 35.4 / 14.2 / 7.1.
 
 ### Gates
 
 | gate | measured | needed | |
 |---|---|---|---|
-| 1. recall, test (1,666 positives) | Low 95.0%, Medium 96.4%, High 97.7%; sentences at Medium 98.6% | 80 / 90 / 92%; 95% | pass |
-| 2. shared junk false positives, dev (70,882 negatives) | Low 42 → 41, Medium 116 → 118, High 234 → 245; `gib-bench gate` GATE_OK | at most +7 / +14 / +35 | pass |
-| 3. own junk FPR at Medium, dev (4,237 negatives) | 0.12% (Low 0.02%, High 0.38%) | ≤ 1% | pass |
-| 4. confusion, dev | nl positives accepted at High reported as nl: 95.6%; reported as nl: en 0.12%, es 0.21%, de 0.21%, fr 0.63%; no recall lost in any of them | ≥ 90%; ≤ 3%; ≥ -0.2 points | pass |
-| 5. latency, dev, three runs alternating with main | p50 1.4 µs, p99 14.1 µs in all three (main: 1.2–1.3 / 13.7–13.9 µs), all LATENCY_OK | ≤ 3 µs, ≤ 30 µs | pass |
-| 6. size | 408,279 bytes; the WASM build and its budget are checked by CI | ≤ 409,600 bytes; ≤ 5.5 MB | pass |
+| 1. recall, test (1,666 positives) | Low 95.4%, Medium 96.7%, High 97.9%; sentences at Medium 98.6% | 80 / 90 / 92%; 95% | pass |
+| 2. shared junk false positives, dev (70,882 negatives) | Low 42 → 44, Medium 114 → 122, High 243 → 265; `gib-bench gate` GATE_OK | at most +7 / +14 / +35 | pass |
+| 3. own junk FPR at Medium, dev (4,237 negatives) | 0.09% (Low 0.02%, High 0.42%) | ≤ 1% | pass |
+| 4. confusion, dev | nl positives accepted at High reported as nl: 96.2%; reported as nl: en 0.15%, es 0.21%, de 0.21%, fr 0.71%, pt 0.07%; no recall lost in any of them | ≥ 90%; ≤ 3%; ≥ -0.2 points | pass |
+| 5. latency, dev, three runs alternating with main | p50 1.3–1.4 µs, p99 15.8–16.7 µs (main: 1.2–1.3 / 14.8–16.0 µs), all LATENCY_OK | ≤ 3 µs, ≤ 30 µs | pass |
+| 6. size | 408,294 bytes; the WASM build and its budget are checked by CI | ≤ 409,600 bytes; ≤ 5.5 MB | pass |
 
 ### Dev (corpus v1)
 
 | | Low | Medium | High |
 |---|---|---|---|
-| nl recall (1,377 positives) | 96.5% | 98.7% | 99.6% |
-| nl sentences (426) | 99.8% | 99.8% | 100% |
-| en + es + fr + de without this pack, on Dutch | 16.3% | 20.5% | 26.7% |
+| nl recall (1,377 positives) | 96.8% | 98.8% | 99.5% |
+| nl sentences (426) | 99.8% | 99.8% | 99.8% |
+| en + es + fr + de + pt without this pack, on Dutch | 15.3% | 19.2% | 24.9% |
 
-- By category (Low / Medium / High): caps 97.1 / 99.4 / 99.7%, nospace 98.9 / 99.3 / 100%, phrase
-  94.5 / 99.1 / 100%, mixed 97.5% (39 of 40), paragraph 100%, short 90.2 / 96.4 / 98.2%, word
-  80.0 / 91.8 / 97.6%.
-- By length: 1–9 characters 84.5 / 94.6 / 98.4%, 10–19 97.7 / 99.2 / 99.6%, 20–49 99.6 / 99.6 /
-  99.8%, 50 and more 100%.
+- By category (Low / Medium / High): caps 97.8 / 99.7 / 99.7%, nospace 98.5 / 98.9 / 100%, phrase
+  96.4 / 100 / 100%, mixed 97.5% (39 of 40), paragraph 100%, short 90.2 / 96.4 / 98.2%, word 81.2 /
+  91.8 / 97.6%.
+- By length: 1–9 characters 85.7 / 95.3 / 98.4%, 10–19 98.5 / 99.2 / 99.6%, 20–49 99.5 / 99.5 /
+  99.6%, 50 and more 100%.
 
-### Test (corpus v1, run once: 2026-12-24 17:31Z, `model.bin` sha256 `bfa57028…3b0b`, `calibration.txt` `46f19ae4…9191`)
+### Test (corpus v1: 2026-12-24 18:02Z, `model.bin` sha256 `a41a6c0f…b351`, `calibration.txt` `aca6601d…6fe8`)
+
+The test split was run twice. The first run (17:31Z) had `rank_offset` 1.4 and no Portuguese pack:
+95.0 / 96.4 / 97.7%. Then Portuguese landed; `rank_offset` 1.42 was chosen on dev, as above, and not
+on the first run's numbers.
 
 | | Low | Medium | High |
 |---|---|---|---|
-| nl recall (1,666 positives) | 95.0% | 96.4% | 97.7% |
+| nl recall (1,666 positives) | 95.4% | 96.7% | 97.9% |
 | nl sentences (576) | 98.6% | 98.6% | 98.8% |
-| shared junk false positives (90,764 negatives), without → with nl | 95 → 98 | 159 → 161 | 290 → 294 |
-| own junk FPR (5,004) | 0.12% | 0.18% | 0.32% |
+| shared junk false positives (90,764 negatives), without → with nl | 103 → 109 | 174 → 181 | 320 → 331 |
+| own junk FPR (5,004) | 0.12% | 0.16% | 0.28% |
 
-- nl positives accepted at High reported as nl: 95.1%; reported as nl: en 0.18%, es 0.12%, de
-  0.55%, fr 0.29%. Accepted texts of en +6 / +4 / +4, es +1 / +1 / 0, de +3 / +1 / +2, fr -2 / -2 /
-  -1 (of 1,699).
-- By category (Low / Medium / High): caps 95.4 / 96.7 / 98.0%, nospace 93.6 / 95.0 / 96.7%, phrase
-  91.0 / 91.0 / 93.0%, mixed and paragraph 100%, short 84.5 / 93.2 / 97.1%, word 86.1 / 93.1 /
-  97.2%.
+- nl positives accepted at High reported as nl: 95.5%; reported as nl: en 0.24%, es 0.24%, de
+  0.61%, fr 0.24%, pt 0.12%. Accepted texts of en +5 / +4 / +4, es +1 / +1 / +1, de +1 / 0 / +1, fr
+  +2 / +1 / +1, pt -1 / 0 / 0.
+- By category (Low / Medium / High): caps 96.2 / 97.5 / 98.5%, nospace 93.9 / 95.0 / 97.0%, phrase
+  92.0 / 92.0 / 95.0%, mixed and paragraph 100%, short 86.4 / 94.2 / 97.1%, word 86.1 / 93.1 /
+  95.8%.
 
 ### Limits
 
 - Very short texts: `hoi` (0.22), `nu` (0.35) and `foto's` (0.35) alone are rejected at High.
 - The ligature `ĳ` (one character, rare) is a foreign letter: `ĳsbeer` alone is rejected.
-- Two or three words that several languages could have written can be reported as another one:
-  `financiele crisis` is accepted as English.
-- Languages without a pack yet lose little: at Medium on dev, Italian 49.3 → 48.8%, Portuguese 36.9
-  → 36.5%, Turkish 7.7 → 7.1%.
+- Two loan words that look like several languages: `financiele crisis` (0.45) is rejected at High.
+- Languages without a pack yet don't lose recall: at Medium on dev, Italian 45.4 → 45.9%, Turkish
+  7.6 → 7.6%, Polish 1.9 → 2.1%.
 
 ## Rebuild
 

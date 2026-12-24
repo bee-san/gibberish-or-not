@@ -77,7 +77,7 @@ OPTIONS = {
     "lambda": -1.5,
     "max_word_chars": 16,
     "seg_min_letters": 5,
-    "rank_offset": 1.4,
+    "rank_offset": 1.42,
 }
 # model.bin + calibration.txt <= 400 KB (docs/languages.md); calibration.txt is ~3.7 KB
 MODEL_BUDGET = 409_600 - 5_000
@@ -124,7 +124,7 @@ WITHOUT_ACCENTS = {ord(c): group[0] for group in ALPHABETS["folded"] for c in gr
 
 TOKEN = packlib.WORD_RE
 NEUTRAL = re.compile(r"[\d@]|://")
-NOT_A_LETTER = re.compile(r"[^\w|]|[\d_]")
+NOT_A_LETTER = re.compile(r"(?!\|)[\W\d_]")
 FOREIGN_LETTER = re.compile(f"[^{LETTERS}]")
 SENTENCE_END = re.compile(r"(?<=[.!?…;:])\s")
 ROMAN = re.compile(r"[ivxlcdm]{2,}")
@@ -312,19 +312,34 @@ def start_worker(cache):
     WORKER.update(cache=cache, keys=keys, starts=dict(starts))
 
 
+def read_book(name):
+    """The paragraphs of a book, or None and why it is left out."""
+    path = packlib.inside(WORKER["cache"], name)
+    if not os.path.exists(path):
+        return None, "no plain-text file"
+    with open(path, encoding="utf-8", errors="replace") as f:  # NOSONAR - inside the cache
+        if "copyrighted project gutenberg" in f.read(20_000).lower():
+            return None, "copyrighted"
+    return packlib.gutenberg_body(path).split("\n\n"), None
+
+
+def why_not(kept, dropped):
+    """Why a book is left out after cleaning, or None."""
+    if dropped["held_out_long"] >= MAX_SHARED:
+        return f"has {dropped['held_out_long']} dev or test texts"
+    tokens = [t.lower() for t in TOKEN.findall("\n".join(kept)[:200_000])]
+    common = sum(t in COMMON["nl"] for t in tokens) / max(1, len(tokens))
+    return f"not mostly Dutch ({common:.2f} common words)" if common < 0.25 else None
+
+
 def count(document):
     """What `documents` yields -> (name, why it is left out or None, counts, dropped)."""
     name, paragraphs = document
-    if paragraphs is None:
-        path = packlib.inside(WORKER["cache"], name)
-        if not os.path.exists(path):
-            return name, "no plain-text file", None, None
-        with open(path, encoding="utf-8", errors="replace") as f:  # NOSONAR - inside the cache
-            if "copyrighted project gutenberg" in f.read(20_000).lower():
-                return name, "copyrighted", None, None
-        paragraphs = packlib.gutenberg_body(path).split("\n\n")
+    is_book, why = paragraphs is None, None
+    if is_book:
+        paragraphs, why = read_book(name)
     kept, dropped = [], collections.Counter()
-    for p in paragraphs:
+    for p in paragraphs or ():
         held = held_out(p, WORKER["keys"], WORKER["starts"])
         if held:
             dropped["held_out_" + held] += 1
@@ -332,14 +347,9 @@ def count(document):
             dropped["other_language"] += 1
         else:
             kept.append(p)
-    if document[1] is None:
-        if dropped["held_out_long"] >= MAX_SHARED:
-            return name, f"has {dropped['held_out_long']} dev or test texts", None, None
-        tokens = [t.lower() for t in TOKEN.findall("\n".join(kept)[:200_000])]
-        common = sum(t in COMMON["nl"] for t in tokens) / max(1, len(tokens))
-        if common < 0.25:
-            return name, f"not mostly Dutch ({common:.2f} common words)", None, None
-    return name, None, count_paragraphs(kept), dropped
+    if is_book:
+        why = why or why_not(kept, dropped)
+    return name, why, None if why else count_paragraphs(kept), dropped
 
 
 def count_paragraphs(paragraphs):
@@ -401,6 +411,16 @@ def ngram_tables(counts, opt):
     return alphabet, packlib.dense_tables(grams, alphabet.size, 3, discount=opt["discount"])
 
 
+def is_word(word, n, capitals, places, opt):
+    """Whether a token seen `n` times, `capitals` of them in capitals only, in `places` books or
+    blocks, is good enough for the word list."""
+    if n < (opt["min_count"] if places > 1 else opt["min_single"]) or packlib.is_letter_run(word):
+        return False
+    if len(word) == 1:
+        return word in opt["single"]
+    return not (ROMAN.fullmatch(word) and 2 * capitals > n)
+
+
 def word_shares(counts, english, opt):
     """{word: its share of Dutch text} of the words good enough for the list, and the ones
     left out as English."""
@@ -410,13 +430,8 @@ def word_shares(counts, english, opt):
     letters = set("'").union(*ALPHABETS[opt["alphabet"]])
     shares, foreign = {}, set()
     for word in set().union(*(c["words"] for c in counts.values())):
-        n, capitals, places = (sum(c[key].get(word, 0) for c in counts.values())
-                               for key in ("words", "capitals", "places"))
-        if n < (opt["min_count"] if places > 1 else opt["min_single"]) or not letters.issuperset(word):
-            continue
-        if packlib.is_letter_run(word) or len(word) == 1 and word not in opt["single"]:
-            continue
-        if ROMAN.fullmatch(word) and 2 * capitals > n:
+        seen = [sum(c[key].get(word, 0) for c in counts.values()) for key in ("words", "capitals", "places")]
+        if not letters.issuperset(word) or not is_word(word, *seen, opt):
             continue
         share = sum(opt[kind] * c["words"].get(word, 0) / sizes[kind] for kind, c in counts.items()) / weights
         if english.get(word, 0) / english_size > opt["english"] * share:

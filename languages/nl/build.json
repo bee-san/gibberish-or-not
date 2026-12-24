@@ -15,10 +15,10 @@
   "lambda": -1.5,
   "max_word_chars": 16,
   "seg_min_letters": 5,
-  "rank_offset": 1.4
+  "rank_offset": 1.42
  },
  "model_bytes": 404560,
- "model_sha256": "bfa57028f45e99418f69c238bf3dc4832e9707e584f4d798fcbbc50df7883b0b",
+ "model_sha256": "a41a6c0f9d3d5cec2428db81729b676735995de9c9ed9e964ed386d16965b351",
  "words": 85169,
  "word_candidates": 215233,
  "english_words_left_out": 2243,

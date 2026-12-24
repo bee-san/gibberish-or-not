@@ -87,9 +87,9 @@ DEFAULTS = {
     "hbackoff": -1.0,
     # Rank offset for a hashed model (dense: log10 of the alphabet size, the default)
     "rank_offset": 1.52,
-    # Experiments only: a rank offset for the dense model too (0: the default, log10 of
-    # the alphabet size, not written)
-    "dense_rank_offset": 0.0,
+    # A rank offset for the dense model (0: the default, log10 of the alphabet size, 1.518, not
+    # written). Lower since Portuguese has a pack: README.md, "Rank offset"
+    "dense_rank_offset": 1.47,
     # Word list
     "max_words": 0,  # 0: as many as fit the size budget
     "min_count": 3,
