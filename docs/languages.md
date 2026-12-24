@@ -148,14 +148,24 @@ script (Han and kana together): packs only compete with packs of their own scrip
 text in two scripts gets both groups. For a text of 12 or more
 letters, a cheap pre-rank (each pack's order-2 model over the first 32 letters, centred on
 its own language's average) drops the packs under their pre-gate and keeps the best 2,
-and the others within 0.3 of the best (5 at most), for the full n-gram pass. Of those, the
-3 best by n-gram rank within 0.3 of the best are candidates (texts under 12 letters: every
-pack). Candidates get the word model and the classifier, each in full, **in rank order**:
+and the others within 0.4 of the best (7 at most), for the full n-gram pass. Of those, the
+3 best by n-gram rank (4 for a text under 20 letters) within 0.3 of the best are candidates
+(texts under 12 letters: every pack). Candidates get the word model and the classifier, each
+in full, **in rank order**:
 scoring stops at the first that scores 0.9 or more, and, for 12 or more letters, at the
 first that scores under 0.01 or is under its n-gram gate (for shorter texts, a gated pack
 is skipped). The best calibrated score wins (ties by the logit's margin above the Low
 anchor), and `is_language` is that score against the sensitivity's threshold (0.9, 0.75,
 0.5). docs/design.md ("Many languages") has the measurements behind each step.
+
+The limits (7 full passes, 0.4, a fourth candidate under 20 letters) are gib-lead's decision of
+24 December 2026, for the 9 Latin packs planned; before, they were 5, 0.3 and 3 candidates for
+every text. On dev at Low / Medium / High that changes the false positives by +0 / -2 / -3 with
+the 7 Latin packs of that day (48 / 131 / 295 before) and gains 1 / 0 / 1 texts. With Italian as
+the eighth it is +0 / -3 / -3 and 4 / 4 / 4 texts, and the gate passes, which it didn't before.
+A fourth candidate for every text, with the old 5 and 0.3, cost +5 / +15 / +20 and left Italian's
+gate failing. The table is in docs/design.md, "Seven and more Latin packs". The packs that
+landed before needn't be fitted again.
 
 So a pack can only add acceptances: it never makes another language's text gibberish, but
 everything its classifier accepts among the junk is a false positive for the whole
@@ -273,12 +283,25 @@ unless it says test; put each table in your PR and README.
    native), measured back to back with main on the same host (run main's too, and give
    the host load). This replaces a per-pack increment: Ciphey checks thousands of
    candidates per search, mostly junk, so the budget is for all languages together
-   (ciphey-lead, 2026-11-04). The framework's own check is `gib-bench latency --synthetic
-   12 --check` (13 packs). If the budget fails with your pack while main's own numbers and
+   (ciphey-lead, 2026-11-04). The framework's own check is `gib-bench latency --langs en
+   --synthetic 12 --check` (13 packs; without `--langs en` the 12 come on top of every pack on
+   main). If the budget fails with your pack while main's own numbers and
    your pack's costs look ordinary, that is the framework's problem: set `NEED_LEAD` with
    both runs.
 6. **Size** within the budget; `cargo build --lib --target wasm32-unknown-unknown` works.
 7. **CI** green: fmt, clippy, tests (yours included), wasm, gate, size.
+
+**Other languages' files in `bench/expected/`.** `gib-bench gate` compares every language with
+its file, overall within 0.2 points (gate 4) and per length bucket within 0.2 points or one
+text, whichever is more: 0.2 points is less than one text in a bucket of under 500, so until
+24 December 2026 a single lost text failed there. In return the files are fixed: a pack's PR
+writes only its own. The losses of all later packs therefore add up against the same numbers
+and can't creep. If yours makes another language fail, change your pack (`rank_offset`, the
+alphabet, the n-gram order), and if that can't work, set `NEED_LEAD` with the lost texts and
+their ranks (`gib-bench check`). Only gib-lead writes another language's file, in a framework
+PR: up when the framework gains texts, down only with the lost texts named. `de.tsv` and `fr.tsv`
+were written down by #15 and #16 before this rule: against the numbers they landed with, German
+is 2 texts lower at 10-19 characters (one English line in two spellings) and French 1.
 
 A language that can't pass is left out, and its README (in your PR, or gib-lead's) says why,
 with the numbers.

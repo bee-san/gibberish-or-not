@@ -8,6 +8,9 @@
   glued to CJK text are identifiers; the dominant-letter veto only applies where cased
   letters are most of the text (`本当に面白い映画でしたwwwwwwwwww` is no longer vetoed).
   English's output is unchanged on every dev and test text.
+- With many languages of one script, texts of 12 to 19 letters are scored in full by up to 4
+  languages (3 before), and candidates are chosen from up to 7 (5 before): short
+  texts no longer lose their language because related ones rank above it.
 
 ## 6.0.0 (unreleased)
 
