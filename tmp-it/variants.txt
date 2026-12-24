@@ -1,22 +1,18 @@
-s138|letters=short rank_offset=1.38
-s136|letters=short rank_offset=1.36
-s140|letters=short rank_offset=1.4
-s142|letters=short rank_offset=1.42
-s138mix|letters=short rank_offset=1.38 mixed=1
-s138mixb05|letters=short rank_offset=1.38 mixed=1 books=0.5
-s138b05|letters=short rank_offset=1.38 books=0.5
-s138t2|letters=short rank_offset=1.38 tatoeba=2
-s138l175|letters=short rank_offset=1.38 lambda=-1.75
-s138l25|letters=short rank_offset=1.38 lambda=-2.5
-s138seg5|letters=short rank_offset=1.38 seg_min_letters=5
-s138bare0|letters=short rank_offset=1.38 bare=0
-s138bare01|letters=short rank_offset=1.38 bare=0.1
-s138bare1|letters=short rank_offset=1.38 bare=1
-s138eng0|letters=short rank_offset=1.38 english=0
-s138eng20|letters=short rank_offset=1.38 english=20
-s138el0|letters=short rank_offset=1.38 elided=0
-s138el300|letters=short rank_offset=1.38 elided=300
-sounds138|letters=sounds rank_offset=1.38
-s138K4|letters=short rank_offset=1.38 TOPK=4
-p3K4|letters=plain order=3 TOPK=4
-p3|letters=plain order=3
+f|letters=short rank_offset=1.38 bare=1
+f-t2|letters=short rank_offset=1.38 bare=1 tatoeba=2
+f-t3|letters=short rank_offset=1.38 bare=1 tatoeba=3
+f-l175|letters=short rank_offset=1.38 bare=1 lambda=-1.75
+f-t2l175|letters=short rank_offset=1.38 bare=1 tatoeba=2 lambda=-1.75
+f-b05|letters=short rank_offset=1.38 bare=1 books=0.5
+f-el300|letters=short rank_offset=1.38 bare=1 elided=300
+f-t2el300|letters=short rank_offset=1.38 bare=1 tatoeba=2 elided=300
+f-140|letters=short rank_offset=1.4 bare=1
+f-t2-140|letters=short rank_offset=1.4 bare=1 tatoeba=2
+f-sounds|letters=sounds rank_offset=1.38 bare=1
+f-sounds-t2|letters=sounds rank_offset=1.38 bare=1 tatoeba=2
+f-n2|letters=short rank_offset=1.38 bare=1 news=2
+f-t2n2|letters=short rank_offset=1.38 bare=1 news=2 tatoeba=2
+f-t2seg5|letters=short rank_offset=1.38 bare=1 tatoeba=2 seg_min_letters=5
+f-t2e100|letters=short rank_offset=1.38 bare=1 tatoeba=2 english=100
+f-d5|letters=short rank_offset=1.38 bare=1 discount=0.5
+f-t2-136|letters=short rank_offset=1.36 bare=1 tatoeba=2
