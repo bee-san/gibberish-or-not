@@ -81,65 +81,37 @@ fn long_compounds() {
     }
 }
 
-/// Caesar shift of every letter a-z by `k` (accented letters stay, as the corpus's and
-/// most tools' Caesar do).
-fn caesar(s: &str, k: u8) -> String {
-    s.chars()
-        .map(|c| match c {
-            'a'..='z' => ((c as u8 - b'a' + k) % 26 + b'a') as char,
-            'A'..='Z' => ((c as u8 - b'A' + k) % 26 + b'A') as char,
-            _ => c,
-        })
-        .collect()
-}
-
-/// Rail fence: encrypted with `rails`, read back as if it had `wrong` rails.
-fn railfence(s: &str, rails: usize, wrong: usize) -> String {
-    fn order(n: usize, rails: usize) -> Vec<usize> {
-        let cycle: Vec<usize> = (0..rails - 1).chain((1..rails).rev()).collect();
-        let mut idx: Vec<usize> = (0..n).collect();
-        idx.sort_by_key(|&i| (cycle[i % cycle.len()], i));
-        idx
-    }
-    let chars: Vec<char> = s.chars().collect();
-    let enc: Vec<char> = order(chars.len(), rails)
-        .iter()
-        .map(|&i| chars[i])
-        .collect();
-    let mut out = vec![' '; enc.len()];
-    for (c, &pos) in enc.iter().zip(&order(enc.len(), wrong)) {
-        out[pos] = *c;
-    }
-    out.into_iter().collect()
-}
-
-/// UTF-8 bytes read as Latin-1 (`fÃ¼r`). Text with few umlauts still reads as itself that
-/// way (the corpus reports it as `mojibake_light`, not junk), so the junk below uses short
-/// text full of them.
-fn mojibake(s: &str) -> String {
-    s.bytes().map(char::from).collect()
-}
+/// Pieces of `SENTENCES` as a wrong key or decoder leaves them.
+const JUNK: &[&str] = &[
+    // Caesar shifts of 3, 11 and 7
+    "Prujhq iuük idkuhq zlu plw ghp Cxj cx phlqhq Jurßhowhuq.",
+    "Old Xäonspy sle opy rlykpy Vfnspy lwwpty lfqrprpddpy.",
+    "TLPULAHUALRVJOAQLKLUZVUUAHNLPULNYVZZLZBWWLMÜYHSSL",
+    // Read backwards
+    "?ettib ,elletsetlahsuB etshcän eid tsi oW",
+    ".emmok gitiezthcer dnebA etueh hci bo ,thcin ßiew hcI",
+    // UTF-8 read as Latin-1, of short text full of umlauts: text with few of them still reads as
+    // itself that way (the corpus has it as `mojibake_light`, not junk)
+    "MÃ¼Ã\u{9f}te Ã¶fter Ã¼ben",
+    "GrÃ¶Ã\u{9f}e fÃ¼r FÃ¼Ã\u{9f}e",
+    // Rail fence with one rail too many, and one too few
+    "Wu  betantspfzarfiu demrufM rec t lnU t .maarkehd nash",
+    "BmvrcBrritioeotFntcgrteeaickidhnsiehhc",
+    // A wrong Vigenère key (HAUS read with MAUS): every fourth letter off
+    "Hargzn frpeh qahrzn wic mio dez Zup zu heiien Rroßzltecn.",
+];
 
 #[test]
 fn german_junk_is_gibberish_at_high() {
-    let s = SENTENCES;
-    let junk: Vec<String> = vec![
-        caesar(s[0], 3),
-        caesar(s[2], 11),
-        caesar(&spaceless(s[4]).to_uppercase(), 7),
-        s[1].chars().rev().collect(),
-        s[3].chars().rev().collect(),
-        mojibake("Müßte öfter üben"),
-        mojibake("Größe für Füße"),
-        railfence(s[7], 3, 4),
-        railfence(&spaceless(s[9]), 4, 3),
-        // A wrong Vigenère key (HAUS read with MAUS): every fourth letter off
-        "Hargzn frpeh qahrzn wic mio dez Zup zu heiien Rroßzltecn.".to_string(),
-    ];
-    for text in &junk {
-        for (detector, which) in [(german(), "de alone"), (Detector::new(), "all languages")] {
-            let d = detector.sensitivity(Sensitivity::High).detect(text);
-            assert!(!d.is_language, "{text:?} scored {} ({which})", d.score);
+    for detector in [german(), Detector::new()] {
+        let detector = detector.sensitivity(Sensitivity::High);
+        for text in JUNK {
+            let d = detector.detect(text);
+            assert!(
+                !d.is_language,
+                "{text:?} scored {} as {:?}",
+                d.score, d.language
+            );
         }
     }
 }

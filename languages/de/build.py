@@ -113,7 +113,9 @@ MODEL_BUDGET = 409_600 - 5_000
 TOKEN = re.compile(r"[^\W\d_]+(?:['’][^\W\d_]+)*", re.U)
 NEUTRAL_CHUNK = re.compile(r"\S*(?:\d|://|@)\S*")
 ROMAN = re.compile(r"^[ivxlcdm]{2,}$")
-SENTENCE_END = re.compile(r"(?<=[.!?…;:])\s+|\n\s*\n")
+SPACE = re.compile(r"\s+")
+WEB_LINK = re.compile(r"\[https?://\S+")
+END = set(".!?…;:")
 LETTERS = "abcdefghijklmnopqrstuvwxyzäöüß"
 LETTER_SET = set(LETTERS)
 ALPHABETS = {
@@ -181,8 +183,8 @@ def authors_of(field):
     """Author names of a catalog row without dates or roles."""
     out = set()
     for a in field.split(";"):
-        a = re.sub(r"\[[^\]]*\]", "", a)
-        a = re.sub(r",?\s*-?\d{3,4}\??(-(\d{3,4}\??)?)?\s*$", "", a.strip()).strip().rstrip(",")
+        a = " ".join(re.sub(r"\[[^\]]*\]", "", a).split())
+        a = re.sub(r",? ?-?\d{3,4}\??(-(\d{3,4}\??)?)?$", "", a).strip().rstrip(",")
         if a:
             out.add(a)
     return out
@@ -214,10 +216,21 @@ def extra_books(cache, sources):
     return out
 
 
+def sentences(text):
+    """`text` split after . ! ? … ; : and at blank lines."""
+    out, start = [], 0
+    for m in SPACE.finditer(text):
+        if text[max(0, m.start() - 1)] in END or m.group().count("\n") > 1:
+            out.append(text[start:m.start()])
+            start = m.end()
+    out.append(text[start:])
+    return out
+
+
 def drop_heldout(text, held):
     """`text` without its sentences whose letters are those of a dev or test text, and how
     many were dropped (a sentence: up to . ! ? … ; : or a blank line)."""
-    parts = SENTENCE_END.split(text)
+    parts = sentences(text)
     kept = [x for x in parts if packlib.letters_key(x) not in held]
     if len(kept) == len(parts):
         return text, 0
@@ -257,22 +270,41 @@ def wikitext_to_text(s):
             break
         s = t
     for _ in range(4):
-        t = re.sub(r"\[\[([^\[\]|]*:)?([^\[\]|]*)(\|[^\[\]]*)?\]\]", link_text, s)
+        t = re.sub(r"\[\[([^\[\]]*)\]\]", link_text, s)
         if t == s:
             break
         s = t
-    s = re.sub(r"\[https?://\S+\s*([^\]]*)\]", r"\1", s)
+    s = web_links_to_text(s)
     s = html.unescape(re.sub(r"<[^>]*>", " ", s))
     s = re.sub(r"'{2,}|__[A-Z]+__", "", s)
-    lines = (re.sub(r"^[=*#:;\s]+|[=\s]+$", "", x) for x in s.split("\n"))
+    lines = (x.lstrip("=*#:; \t\xa0").rstrip("= \t\xa0") for x in s.split("\n"))
     return "\n\n".join(x for x in lines if x and "|" not in x and "{" not in x)
 
 
+def web_links_to_text(s):
+    """`s` with the label of each [https://... label] in its place. What is glued to the address
+    belongs to it, a bracket too: the label then goes on to the next one."""
+    out, pos = [], 0
+    for m in WEB_LINK.finditer(s):
+        if m.start() < pos:
+            continue
+        end = s.find("]", m.end())
+        label = s[m.end():end].lstrip()
+        if end < 0:  # no more brackets: the link ends at the last one in the address
+            end, label = s.rfind("]", m.start(), m.end()), ""
+        if end >= 0:
+            out += [s[pos:m.start()], label]
+            pos = end + 1
+    return "".join(out) + s[pos:]
+
+
 def link_text(m):
-    prefix, target, label = m.group(1), m.group(2), m.group(3)
-    if prefix and prefix.lower() not in ("w:", ":w:", "wikipedia:", ":wikipedia:"):
+    """What a [[prefix:target|label]] link shows."""
+    parts = m.group(1).split("|")
+    prefix, colon, target = parts[0].rpartition(":")
+    if colon and prefix.lower() not in ("w", ":w", "wikipedia", ":wikipedia"):
         return " "  # files, categories, other languages
-    return label.rsplit("|", 1)[1] if label else target
+    return parts[-1] if len(parts) > 1 else target
 
 
 def wikinews_articles(path):
@@ -326,7 +358,9 @@ class Letters(dict):
     def __missing__(self, code):
         c = chr(code)
         lo = (c.lower() or c)[0]
-        v = lo if lo in LETTER_SET else "|" if c.isalpha() or c == "|" else None
+        v = "|" if c.isalpha() or c == "|" else None
+        if lo in LETTER_SET:
+            v = lo
         self[code] = v
         return v
 
@@ -560,6 +594,15 @@ def words_that_fit(alphabet, dense):
     return int((MODEL_BUDGET - fixed) // 32 * 8 * 0.92)
 
 
+def write_info(path, info):
+    """build.json, and a summary on stdout."""
+    text = json.dumps(info, indent=1, ensure_ascii=False) + "\n"
+    with open(path, "w", encoding="utf-8") as f:  # NOSONAR - the build's own output
+        f.write(text)
+    for k in sorted(info.keys() - {"inputs", "stats"}):
+        print(k, info[k])
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--cache", default=os.environ.get("GON_DATA_DIR", DEFAULT_CACHE))
@@ -613,12 +656,7 @@ def main():
         "model_sha256": sha256_file(args.out),
         "params": params,
     }
-    info_path = args.info or os.path.join(os.path.dirname(os.path.abspath(args.out)), "build.json")
-    with open(info_path, "w", encoding="utf-8") as f:  # NOSONAR - the build's own output
-        json.dump(info, f, indent=1, ensure_ascii=False)
-        f.write("\n")
-    print(json.dumps({k: v for k, v in info.items() if k not in ("inputs", "stats")}, indent=1,
-                     ensure_ascii=False))
+    write_info(args.info or os.path.join(os.path.dirname(os.path.abspath(args.out)), "build.json"), info)
 
 
 if __name__ == "__main__":
