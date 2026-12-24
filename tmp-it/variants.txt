@@ -1,1 +1,16 @@
-base|
+e50|mixed=0
+e50r133|mixed=0 rank_offset=1.33
+e50r138|mixed=0 rank_offset=1.38
+e50mix|
+e50mb05|books=0.5
+eng0|mixed=0 english=0
+e20|mixed=0 english=20
+e100|mixed=0 english=100
+e50b05|mixed=0 books=0.5
+e50t2|mixed=0 tatoeba=2
+e50s5|mixed=0 seg_min_letters=5
+e50s4|mixed=0 seg_min_letters=4
+e50bare1|mixed=0 bare=1
+e50acc|mixed=0 letters=accents rank_offset=1.415
+e50acc1|mixed=0 letters=accent rank_offset=1.415
+e50w20|mixed=0 max_word_chars=20

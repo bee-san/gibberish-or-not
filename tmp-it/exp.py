@@ -13,6 +13,7 @@ s = open("src/registry.rs").read().replace(LINE, "")
 open("src/registry.rs", "w").write(s)
 sh("cargo build --locked --release -p gib-bench")
 sh(f"{B} --corpus v1 --split dev --no-latency --tsv {out}/dev_without.tsv", "dev_without.txt")
+sh(f"cp {B} /tmp/gib-main")
 sh("python3 languages/it/build.py --cache /tmp/data --counts /tmp/counts " + " ".join(f"--opt {o}" for o in opts.split()), "build.txt")
 sh(f"{B} fit --lang it", "fit.txt")
 open("src/registry.rs", "w").write(s.replace("    // --- it ---\n", "    // --- it ---\n" + LINE))
@@ -49,3 +50,8 @@ for l in ("en", "es", "de", "fr", "pt", "nl", "tr"):
         for x in grab(f, rf"^\| {l} \| \d+ \| .*"): P(f[4:-4], x)
 P("gate", "GATE_OK" if "GATE_OK" in gate else gate[-600:])
 for l in re.findall(r"^test .*FAILED$|^test result: .*[1-9]\d* failed.*|^error.*|^.* scored .*", tests, re.M): P(l)
+
+for l in sh(f"python3 tmp-it/perlang.py /tmp/gib-main {B} en es de fr").splitlines():
+    if "LOST" in l: P(l)
+for l in gate.splitlines():
+    if "REGR" in l or "FPR" in l[:4]: P(l.replace("\t", " "))

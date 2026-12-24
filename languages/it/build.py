@@ -47,7 +47,8 @@ OPTIONS = {
     "letters": "plain",  # which of LETTER_SETS
     "discount": 0.75,
     "words": 0,  # how many; 0 fills the size budget
-    "books": 1.0,  # weights of the three kinds of source in a word's frequency
+    "mixed": 1,  # 1: the letter model weighs the kinds of source as the words do; 0: by size
+    "books": 1.0,  # weights of the three kinds of source in the frequencies
     "tatoeba": 1.0,
     "news": 1.0,
     "bare": 0.3,  # frequency of a spelling without accents, relative to its word's
@@ -347,9 +348,13 @@ def letter_model(counts, options):
     groups = LETTER_SETS[options["letters"]]
     symbol = {c: i for i, group in enumerate(groups) for c in group}
     ngrams = [Counter() for _ in range(4)]
+    weight = {k: options[k] / counts[k]["trigrams"].total() if options["mixed"] else 1.0
+              for k in KINDS}
     for kind in KINDS:
-        for trigram, n in counts[kind]["trigrams"].items():
-            run = trigram.split("|")[0]
+        # Scaled up, never down: rounding and the discount hardly change the statistics
+        scale = weight[kind] / min(weight.values())
+        for trigram, count_here in counts[kind]["trigrams"].items():
+            run, n = trigram.split("|")[0], round(count_here * scale)
             for k in range(1, len(run) + 1):
                 ngrams[k][tuple(symbol[c] for c in run[:k])] += n
     return packlib.Alphabet(groups), packlib.dense_tables(ngrams, len(groups), 3,
@@ -396,7 +401,11 @@ def word_frequencies(counts, options, cache):
                           for w in packlib.WORD_RE.findall(text)
                           for part in packlib.normalise_word(w).split("'"))
         most = options["english"] / english.total()
-        found = {w: f for w, f in found.items() if english[w] * most < f}
+        # Tatoeba's sentences in every language are about Tom and Mary: a word is English if it
+        # is that much rarer in each kind of source
+        highest = {w: max(counts[kind]["words"][w] / counts[kind]["words"].total()
+                          for kind in KINDS) for w in found}
+        found = {w: f for w, f in found.items() if english[w] * most < max(f, highest[w])}
     return found
 
 
