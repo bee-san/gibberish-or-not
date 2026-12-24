@@ -47,13 +47,14 @@ sys.path.insert(0, os.path.join(ROOT, "languages", "common"))
 import packlib  # noqa: E402
 
 OPTIONS = {
-    "alphabet": "nasal",  # a key of ALPHABETS
-    "mix": 0,
+    "alphabet": "full",  # a key of ALPHABETS
     "discount": 0.75,
-    # How much each kind of source counts in a word's frequency
+    # How much each kind of source counts in the frequency of a word, and with mix=1 in that of
+    # a letter 3-gram too (0: every letter counts once, and seven in ten are from old books)
     "tatoeba": 2.0,
-    "books": 1.0,
+    "books": 0.5,
     "news": 1.0,
+    "mix": 1,
     # A word has to occur this often, or `rare_alone` times when only one block of text has it
     "rare": 3,
     "rare_alone": 10,
@@ -64,8 +65,10 @@ OPTIONS = {
     "words": 0,  # 0: as many as the size budget has room for
     "lambda": -1.75,
     "max_word_chars": 16,
-    "seg_min_letters": 5,
-    "rank_offset": 0.0,  # 0: the library's own, log10 of the number of symbols
+    "seg_min_letters": 6,
+    # Lower than the library's own, log10 of the 37 symbols (1.57), with which Portuguese comes
+    # before Spanish and French on their own short texts; 0: the library's
+    "rank_offset": 1.44,
 }
 ALPHABETS = {
     # Every letter of Portuguese spelling, of before 1911 too
@@ -382,7 +385,7 @@ def count(cache, jobs):
 # ------------------------------------------------------------------------------ model --
 
 def letter_model(counts, options):
-    """The n-gram tables, from counts in the proportions of the word frequencies."""
+    """The alphabet and the n-gram tables."""
     alphabet = packlib.Alphabet(ALPHABETS[options["alphabet"]])
     kinds = [(counts[k], options[k]) for k in ("tatoeba", "books", "news") if options[k]]
     everything = sum(sum(c["1"].values()) for c, _ in kinds)
@@ -397,6 +400,13 @@ def letter_model(counts, options):
     return alphabet, packlib.dense_tables(grams, alphabet.size, ORDER, options["discount"])
 
 
+def is_word(word, letters, mostly_capitals):
+    """Not a stray letter, a run of one letter or a Roman numeral, and all Portuguese letters."""
+    if packlib.is_letter_run(word) or (mostly_capitals and ROMAN.fullmatch(word)):
+        return False
+    return letters.issuperset(word) and (len(word) > 1 or word in ONE_LETTER)
+
+
 def frequencies(counts, options):
     """{word: share of the text} of every word that is good enough for the list, and the
     words left out because they are another language's."""
@@ -409,11 +419,8 @@ def frequencies(counts, options):
     for word in sorted(set().union(*(c["words"] for c, _ in kinds))):
         n, capitals, places = (sum(c[table].get(word, 0) for c, _ in kinds)
                                for table in ("words", "capitals", "documents"))
-        if n < options["rare" if places > 1 else "rare_alone"] or not letters.issuperset(word):
-            continue
-        if packlib.is_letter_run(word) or (len(word) == 1 and word not in ONE_LETTER):
-            continue
-        if ROMAN.fullmatch(word) and 2 * capitals > n:
+        if (n < options["rare" if places > 1 else "rare_alone"]
+                or not is_word(word, letters, 2 * capitals > n)):
             continue
         share = sum(c["words"].get(word, 0) * size for (c, _), size in zip(kinds, sizes))
         elsewhere = max(c.get(word, 0) / total for c, total in others)

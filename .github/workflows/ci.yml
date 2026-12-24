@@ -7,44 +7,36 @@ permissions:
 env:
   RUSTFLAGS: -D warnings
 jobs:
-  counts:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/cache@v4
-        with: {path: data, key: pt-data-2, restore-keys: pt-data-1}
-      - run: |
-          echo "31a5204f790dc72a9803e16e7226f61c802ffe3eea8aaa85318f6c81adca3b51  data/gutenberg-pt/pg60194.txt" | sha256sum -c
-      - uses: actions/cache@v4
-        id: counts
-        with: {path: counts, key: "pt-counts-${{ hashFiles('tmp/counts-key') }}"}
-      - if: steps.counts.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p counts /tmp/o; time python3 languages/pt/build.py build --cache data --counts counts/counts.json --out /tmp/o | cut -c1-900
-  variant:
-    needs: counts
+  build:
     runs-on: ubuntu-latest
     strategy:
-      fail-fast: false
       matrix:
-        v:
-          - '"1.43 1.44 1.45" --set mix=1 --set books=0.5 --set alphabet=full --set seg_min_letters=6'
-          - '"1.43 1.44 1.45" --set mix=1 --set books=0.5 --set alphabet=full'
-          - '"1.40 1.41 1.43 1.44" --set mix=1 --set books=0.5'
-          - '"1.40 1.41 1.42 1.43 1.44" --set mix=1 --set books=0.5 --set seg_min_letters=6'
-          - '"1.42 1.43 1.44" --set mix=1 --set books=0.5 --set alphabet=strict --set seg_min_letters=6'
-          - '"1.42 1.43 1.44" --set mix=1 --set books=0.25 --set seg_min_letters=6'
-          - '"1.42 1.43 1.44" --set mix=1 --set books=0.5 --set tatoeba=1 --set seg_min_letters=6'
-          - '"1.42 1.43 1.44" --set mix=1 --set books=0.5 --set tatoeba=4 --set seg_min_letters=6'
+        include:
+          - {seed: 7, jobs: 1}
+          - {seed: 12, jobs: 4}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/cache/restore@v4
+        with: {path: data, key: pt-data-2, fail-on-cache-miss: true}
+      - run: |
+          mkdir -p o; time PYTHONHASHSEED=${{ matrix.seed }} python3 languages/pt/build.py build --cache data --jobs ${{ matrix.jobs }} --out o | cut -c1-1500
+          sha256sum o/*
+      - uses: actions/upload-artifact@v4
+        with: {name: "build-${{ matrix.seed }}", path: o/}
+  fit:
+    needs: build
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with: {toolchain: stable}
-      - uses: actions/cache/restore@v4
-        with: {path: counts, key: "pt-counts-${{ hashFiles('tmp/counts-key') }}", fail-on-cache-miss: true}
-      - run: mkdir -p data; bash tmp/run.sh v${{ strategy.job-index }} ${{ matrix.v }}
+      - uses: actions/download-artifact@v4
+        with: {path: b}
+      - run: |
+          cmp b/build-7/model.bin b/build-12/model.bin; cmp b/build-7/build.json b/build-12/build.json; echo SAME_BUILD
+          cp b/build-7/* languages/pt/
+          TESTS=1 bash tmp/run.sh final 1.44
+          cp languages/pt/build.json out/
       - if: always()
         uses: actions/upload-artifact@v4
-        with:
-          name: v-${{ strategy.job-index }}
-          path: out/
+        with: {name: final, path: out/}
