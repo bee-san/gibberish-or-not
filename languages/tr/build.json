@@ -1,0 +1,90 @@
+{
+ "inputs": [
+  [
+   "commonvoice-tr/sentence-collector-a6851911.txt",
+   "28e2d0955f640d001dd90c6205c1e55cde18528a2bed45cc99389bc0d4058ece"
+  ],
+  [
+   "globalvoices-tr/GlobalVoices-v2018q4-mono-tr.txt.gz",
+   "364125f773c5b47d06ef1c874f671152362039997a411187e559c40117c175fa"
+  ],
+  [
+   "massive-tr/amazon-massive-dataset-1.1.tar.gz",
+   "4cba5faa11c71437928e17cb1b9b3d8b8e727e7ea363a3a9a8045e19c0491577"
+  ],
+  [
+   "mot-tr/tur_amerikaninsesi-v1.11.tgz",
+   "0ff9502b055f0f4f4daf622989f05240d4d199fa76f27a07d4e9703d20701c68"
+  ],
+  [
+   "mot-tr/tur_voaturkce-v1.11.tgz",
+   "58338f473a807b8693d4674f39894871a7577bce7f707633fcdb55674d017b62"
+  ],
+  [
+   "tatoeba-20261219/eng_sentences_detailed.tsv.bz2",
+   "78882e1309849bc7e58f3a5e3528588a64d51eb868f670a0ad04e11cf4b4fc62"
+  ],
+  [
+   "tatoeba-20261219/tur_sentences_detailed.tsv.bz2",
+   "d5d26ee5f29b97c1b457cb7637b838096d8f0bbcb9028005baa4eaf18e948d12"
+  ]
+ ],
+ "options": {
+  "alphabet": "dot",
+  "words": "ascii",
+  "foreign": "",
+  "order": 3,
+  "discount": 0.75,
+  "ascii_ngrams": 0.25,
+  "max_words": 0,
+  "min_count": 3,
+  "english": 50.0,
+  "w_tatoeba": 2.0,
+  "w_news": 1.0,
+  "w_web": 0.5,
+  "w_speech": 0.5,
+  "accentless": 2,
+  "lambda": -2.0,
+  "max_word_chars": 16,
+  "seg_min_letters": 5,
+  "rank_offset": 1.4
+ },
+ "stats": {
+  "tatoeba": {
+   "english_texts_dropped": 499,
+   "heldout_sentences_dropped": 510,
+   "heldout_texts_dropped": 501,
+   "letters": 16276628,
+   "texts": 554412,
+   "tokens": 2845513
+  },
+  "news": {
+   "english_texts_dropped": 1803,
+   "heldout_sentences_dropped": 57,
+   "letters": 219393708,
+   "texts": 1112734,
+   "tokens": 33663884
+  },
+  "web": {
+   "english_texts_dropped": 67,
+   "heldout_sentences_dropped": 2,
+   "heldout_texts_dropped": 2,
+   "letters": 723782,
+   "texts": 8536,
+   "tokens": 112468
+  },
+  "speech": {
+   "english_texts_dropped": 181,
+   "heldout_sentences_dropped": 56,
+   "heldout_texts_dropped": 56,
+   "letters": 1637118,
+   "texts": 63371,
+   "tokens": 288195
+  }
+ },
+ "alphabet_size": 31,
+ "word_candidates": 211426,
+ "words_kept": 85817,
+ "model_bytes": 404576,
+ "model_sha256": "c5c2c9f8d396e40e290548cc645abaa4528b86d849665b8f87cd69226237c43d"
+}
