@@ -77,14 +77,19 @@ use once_cell::race::OnceBox;
 
 /// How many languages of one script are scored in full, at most (see [`Detector::detect`]).
 const TOP_K: usize = 3;
+/// The same for texts with fewer than SHORT_LETTERS letters: related languages can all rank
+/// above the right one there. Longer texts would only gain junk (docs/design.md, "Seven and
+/// more Latin packs").
+const TOP_K_SHORT: usize = 4;
+const SHORT_LETTERS: u32 = 20;
 /// For a text of 12 or more letters, the full n-gram pass is only run for the packs of its
 /// script that the cheap [`model::pre_rank`] puts first: the best PRE_MIN, and the others
 /// within PRE_WINDOW of the best, PRE_MAX at most (hashed packs always get it). With 9
 /// packs of one script the full passes alone would cost more than the latency budget
 /// (docs/design.md, "Many languages").
 const PRE_MIN: usize = 2;
-const PRE_MAX: usize = 5;
-const PRE_WINDOW: f32 = 0.3;
+const PRE_MAX: usize = 7;
+const PRE_WINDOW: f32 = 0.4;
 /// Scoring stops at the first language that scores at least this (Low's threshold, or the
 /// detector's `min_score` if higher): no other language can then change whether the text
 /// is language at any sensitivity.
@@ -321,7 +326,8 @@ impl Detector {
                 });
             }
         }
-        // The full n-gram pass ranks them. Of a long text, only the best TOP_K within
+        // The full n-gram pass ranks them. Of a long text, only the best TOP_K (or TOP_K_SHORT)
+        // within
         // RANK_WINDOW of the best are looked at; short texts get all (their ranks are noisy,
         // and they are cheap).
         let mut candidates: Vec<(&Pack, model::NgramPass, f32)> = packs
@@ -334,7 +340,11 @@ impl Detector {
             .collect();
         candidates.sort_by(|x, y| y.2.total_cmp(&x.2));
         if long && candidates.len() > 1 {
-            candidates.truncate(TOP_K);
+            candidates.truncate(if a.letters < SHORT_LETTERS {
+                TOP_K_SHORT
+            } else {
+                TOP_K
+            });
             let top = candidates[0].2;
             candidates.retain(|c| c.2 >= top - RANK_WINDOW);
         }

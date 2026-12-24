@@ -29,7 +29,7 @@ text ──► analysis (one pass, language-independent)            src/text.rs
            veto: control characters, no letters, odd case ──► score 0
       ──► candidate packs: those of the text's majority script  src/lib.rs
       ──► each candidate: n-gram pass → rank; below its gate: out  src/model.rs
-      ──► best 3 by rank (all, under 12 letters): word pass,
+      ──► best 3 by rank (4 under 20 letters, all under 12): word pass,
            22 features, logistic logit, calibrated score         src/model.rs, src/pack.rs
       ──► best score wins (ties: margin) → Detection { is_language, language, score }
 ```
@@ -172,9 +172,11 @@ the measurement only). For a text of 12 or more letters:
 2. **Pre-gate**: a pack whose pre-rank is below its `pregate` (written by `fit` in budget
    mode: every train and dev positive's pre-rank, minus 0.3) is out before its full n-gram
    pass.
-3. Only the best 2 by pre-rank, and the others within 0.3 of the best (5 at most), get the
-   full n-gram pass; then the best 3 by n-gram rank within 0.3 of the best are candidates,
-   as before.
+3. Only the best 2 by pre-rank, and the others within 0.4 of the best (7 at most), get the
+   full n-gram pass; then the best 3 by n-gram rank (4 for a text under 20 letters) within
+   0.3 of the best are candidates. (Until there were 7 Latin packs: 0.3, 5 at most, and the
+   best 3 for every text. See "Seven and more
+   Latin packs" below.)
 4. **In rank order**, until one scores 0.9 (the text is then language at every
    sensitivity), scores under 0.01, or is under its n-gram gate (`fit` in budget mode adds
    a gate per length bucket: longer texts fit their language better than the shortest
@@ -190,7 +192,7 @@ also gets a fingerprint filter at load, so that most lookups of words that aren'
 (segmentation tries many) stop without reading the table: English alone went from 16–18
 to 11–13 µs at p99 with the same output on every dev and test text.
 
-On the same 13 packs, the staged scoring takes 2.8–3.0 µs and 18–21 µs. No English dev
+On the same 13 packs, the staged scoring (with the first limits) takes 2.8–3.0 µs and 18–21 µs. No English dev
 positive loses its verdict when the es or the ja pilot pack is built in (with es, 5 more
 pass at Low). Options that lost (recall at Medium, replaying the 13 packs' dev scores
 unless it says otherwise): an upper bound on each pack's score from the features known
@@ -200,6 +202,44 @@ logits of slack on junk, so almost nothing exits early); scoring only the best-r
 points, measured by the es pilot; gate 4 allows 0.2); 3 full passes at most (Italian loses
 0.35 points, Spanish 0.21); scoring at most 4 or 5 packs of a short text (English loses
 0.8 or 0.2 points); a pre-rank over 16 or 24 letters (up to 0.4 or 0.15 points).
+
+**Seven and more Latin packs: 7 full n-gram passes, and a fourth candidate under 20 letters.**
+Step 3's limits were set with two or three real Latin packs. With more, the right pack is cut
+on some short texts, and a text whose pack isn't scored is lost however well it fits. With
+Italian as the eighth pack `Napoleon zélf` (nl) misses the full n-gram pass and `a
+contrabassoon` (en) comes fourth; with Turkish too, so do `Der Laden war relativ leer.` (de) and
+`Luca ha gridato` (it).
+
+Measured on 24 December 2026 with the 7 Latin packs on main (en es fr de pt nl pl), plus the
+Italian pack of PR #17 and an unfinished Turkish one, both fitted again on that main. Each cell
+is the change in false positives, then in accepted positives, at Low / Medium / High. The
+packs' word models and weights have seen the train split, but its junk sets no threshold, so
+it is a second opinion.
+
+| candidates, full passes, window | 7 packs (dev) | 8, with it (dev) | 9, with it and tr (dev) | 9 (train) |
+|---|---|---|---|---|
+| 3, 5, 0.3 (before): false positives | 48 / 131 / 295 | 50 / 137 / 313 | 51 / 142 / 324 | 89 / 167 / 278 |
+| 3, 7, 0.4 | +0/-2/-4, +1/+0/+1 | +0/-3/-6, +0/+0/+1 | -1/-4/-4, +1/+0/+0 | -1/-3/-9, +4/+5/+3 |
+| 4, 5, 0.3 | +5/+15/+20, +1/+1/+0 | +4/+12/+23, +5/+2/+1 | +5/+11/+19, +9/+5/+3 | +5/+13/+24, +7/+5/+7 |
+| 4, 7, 0.4 | +1/+5/+4, +1/+1/+1 | +1/+3/+6, +7/+4/+4 | +2/+4/+8, +7/+3/+3 | +1/+3/+0, +11/+8/+7 |
+| **4 under 20 letters, else 3; 7, 0.4** | **+0/-2/-3, +1/+0/+1** | **+0/-3/-3, +4/+4/+4** | **+1/+0/+1, +4/+3/+3** | **-1/-2/-8, +9/+8/+6** |
+| 4, 9, 0.4 | +1/+5/+4, +1/+1/+1 | +1/+3/+6, +7/+4/+4 | +2/+3/+5, +7/+3/+3 | +1/+3/-3, +13/+10/+9 |
+| 5, 9, 0.4 | +4/+13/+16, +1/+1/+1 | +4/+11/+15, +7/+5/+4 | +3/+7/+12, +8/+4/+3 | +1/+6/+4, +14/+10/+10 |
+
+- **A fourth candidate alone is the wrong fix.** On main it costs 15 false positives at Medium,
+  more than gate 2 allows a whole pack (14), and it doesn't bring back the texts that miss the
+  full pass: with Italian, `gib-bench gate` still fails on Dutch.
+- **More full passes remove junk.** Junk is rejected by the pack that ranks first, and that
+  pack is found more often when more of them get the full rank.
+- **The fourth candidate is worth its junk only on short texts**, where ranks are noisy. The
+  limit isn't sensitive: 16 to 22 letters give the same picture, and from 25 on the false
+  positives grow without a gain at Medium or High.
+- Every pack on main passes gates 2 and 4 with its calibration as it is: left out one at a
+  time, none adds more than 4 / 8 / 29 false positives (4 / 9 / 30 before). Adding Italian (2 /
+  5 / 18) costs no other language a text overall.
+- Not every text gains. A wrong pack that now gets the full pass can rank first and reject:
+  with 9 packs `Zagon marchewki.` (pl) and `fall'n tip tip tap` (an English line in the German
+  slice) are lost.
 
 **The CLI has no dependencies** (feature `cli`), instead of clap: the library pulls in
 nothing for it.
