@@ -219,10 +219,10 @@ at load 52–53, p50 / p99:
 | English + the Spanish pilot pack | 1.2–1.4 µs / 24.7–26.2 µs | 1.2 µs / 15.4–16.9 µs |
 | 13 packs: en, the es and ja pilots, 10 Tatoeba stand-ins (scratch) | 4.0–4.2 µs / 43.9–47.8 µs | 2.8–3.0 µs / 17.9–20.7 µs |
 
-`gib-bench latency --synthetic 12 --check` measures 13 packs anyone can rebuild: English
+`gib-bench latency --langs en --synthetic 12 --check` measures 13 packs anyone can rebuild: English
 and 12 made-up languages with the 13 languages' script split (8 Latin ones, English under
 a letter substitution each). At load 52 it gave 3.0–3.1 µs / 15.4–16.3 µs: the p99 holds
-with room, the p50 sits at the budget.
+with room, the p50 sits at the budget. (On a GitHub runner in December 2026: 1.3 / 9.5 µs.)
 
 ### Sizes
 

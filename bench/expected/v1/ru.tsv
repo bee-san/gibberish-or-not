@@ -1,0 +1,16 @@
+# gib-bench gate --write --lang ru: dev-split recall with every language compiled in
+ru	Low	all	recall	0.961961
+ru	Low	1-9	recall	0.902041
+ru	Low	10-19	recall	0.954704
+ru	Low	20-49	recall	0.983015
+ru	Low	50-199	recall	1.000000
+ru	Medium	all	recall	0.973795
+ru	Medium	1-9	recall	0.922449
+ru	Medium	10-19	recall	0.968641
+ru	Medium	20-49	recall	0.993631
+ru	Medium	50-199	recall	1.000000
+ru	High	all	recall	0.983939
+ru	High	1-9	recall	0.951020
+ru	High	10-19	recall	0.982578
+ru	High	20-49	recall	0.995754
+ru	High	50-199	recall	1.000000

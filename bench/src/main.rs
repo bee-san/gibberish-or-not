@@ -1259,8 +1259,10 @@ fn placeholder_calibration(lang: Lang) -> String {
 /// CI: the dev split, with every language compiled in, must keep
 ///
 /// * each language's recall (overall and per length bucket, at each sensitivity) within
-///   RECALL_TOLERANCE of `bench/expected/<corpus>/<code>.tsv` (written by `gate --write
-///   --lang <code>` in the PR that changes that language on purpose);
+///   RECALL_TOLERANCE, or one text where that is more, of
+///   `bench/expected/<corpus>/<code>.tsv` (written by `gate --write --lang <code>` in the PR
+///   that changes that language on purpose; never lowered by another language's PR, so the
+///   losses of all later packs together stay within it);
 /// * the junk false-positive rate of each length bucket and sensitivity at most
 ///   FPR_CEILING_FACTOR times that bucket's calibration target (bench/src/fit.rs), plus
 ///   FPR_CEILING_SLACK: the budget all languages share.
@@ -1276,7 +1278,8 @@ fn cmd_gate(args: &Args) -> Result<(), String> {
         .join("bench")
         .join("expected")
         .join(&args.corpus);
-    let recall_lines = |code: &str| -> Vec<(String, f64)> {
+    // (key, recall, positives)
+    let recall_lines = |code: &str| -> Vec<(String, f64, usize)> {
         let mut out = Vec::new();
         for (i, (sn, _)) in SENS.iter().enumerate() {
             let idx: Vec<usize> = samples
@@ -1291,7 +1294,7 @@ fn cmd_gate(args: &Args) -> Result<(), String> {
                     .count(),
                 idx.len(),
             );
-            out.push((format!("{code}\t{sn}\tall\trecall"), r));
+            out.push((format!("{code}\t{sn}\tall\trecall"), r, idx.len()));
             for (bi, &(_, _, bn)) in BUCKETS.iter().enumerate() {
                 let in_b: Vec<usize> = idx
                     .iter()
@@ -1305,7 +1308,7 @@ fn cmd_gate(args: &Args) -> Result<(), String> {
                             .count(),
                         in_b.len(),
                     );
-                    out.push((format!("{code}\t{sn}\t{bn}\trecall"), r));
+                    out.push((format!("{code}\t{sn}\t{bn}\trecall"), r, in_b.len()));
                 }
             }
         }
@@ -1315,7 +1318,7 @@ fn cmd_gate(args: &Args) -> Result<(), String> {
         let lang = args.lang.ok_or("gate --write needs --lang")?;
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let mut text = format!("# gib-bench gate --write --lang {}: dev-split recall with every language compiled in\n", lang.code());
-        for (k, v) in recall_lines(lang.code()) {
+        for (k, v, _) in recall_lines(lang.code()) {
             let _ = writeln!(text, "{k}\t{v:.6}");
         }
         let path = dir.join(format!("{}.tsv", lang.code()));
@@ -1338,7 +1341,10 @@ fn cmd_gate(args: &Args) -> Result<(), String> {
             .and_then(|s| s.to_str())
             .unwrap_or_default()
             .to_string();
-        let now: BTreeMap<String, f64> = recall_lines(&code).into_iter().collect();
+        let now: BTreeMap<String, (f64, usize)> = recall_lines(&code)
+            .into_iter()
+            .map(|(k, r, n)| (k, (r, n)))
+            .collect();
         for line in std::fs::read_to_string(path)
             .map_err(|e| e.to_string())?
             .lines()
@@ -1356,8 +1362,9 @@ fn cmd_gate(args: &Args) -> Result<(), String> {
                     println!("MISSING {k}");
                     failures += 1;
                 }
-                Some(n) if *n < e - RECALL_TOLERANCE => {
-                    println!("REGRESSION {k}: expected {e:.4}, got {n:.4}");
+                // The files have six decimals: a millionth of slack for the rounding
+                Some(&(r, n)) if r < e - RECALL_TOLERANCE.max(ratio(1, n)) - 1e-6 => {
+                    println!("REGRESSION {k}: expected {e:.4}, got {r:.4} (of {n} texts)");
                     failures += 1;
                 }
                 Some(_) => {}
@@ -1386,7 +1393,7 @@ fn cmd_gate(args: &Args) -> Result<(), String> {
         }
     }
     println!(
-        "gate: {checked} checks ({} language files in {}; recall tolerance {RECALL_TOLERANCE}, junk FPR ceiling {FPR_CEILING_FACTOR} x target + {FPR_CEILING_SLACK} + {BUCKET_CONCENTRATION} x gate 2's rise for each of {} further packs): {failures} failures",
+        "gate: {checked} checks ({} language files in {}; recall tolerance {RECALL_TOLERANCE} or one text, junk FPR ceiling {FPR_CEILING_FACTOR} x target + {FPR_CEILING_SLACK} + {BUCKET_CONCENTRATION} x gate 2's rise for each of {} further packs): {failures} failures",
         files.len(),
         dir.display(),
         det.packs().len().saturating_sub(1)

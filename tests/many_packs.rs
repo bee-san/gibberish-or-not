@@ -171,3 +171,80 @@ fn a_rejection_in_one_script_does_not_stop_the_other() {
     assert!(alone.is_language, "{alone:?}");
     assert_eq!(d.detect(text), alone);
 }
+
+/// English's pack under another code, its rank moved by `shift` (the pre-rank, centred on
+/// the pack's own average, stays English's). `undecided` replaces the anchors, so that any
+/// text it scores gets about 0.25: neither accepted nor a rejection that stops the scoring.
+fn english_as(code: &str, shift: f32, undecided: bool) -> Pack {
+    let (mut model, cal) = english_parts();
+    model[6..8].copy_from_slice(code.as_bytes());
+    let sections = u16::from_le_bytes([model[10], model[11]]) as usize;
+    let entry = (0..sections)
+        .map(|i| 16 + 12 * i)
+        .find(|&o| &model[o..o + 4] == b"PARM")
+        .unwrap();
+    let off = u32::from_le_bytes(model[entry + 4..entry + 8].try_into().unwrap()) as usize;
+    // The same parameters with a rank_offset (default: log10 of the alphabet's size)
+    let mut parm = model[off..off + 8].to_vec();
+    parm.extend((26f32.log10() + shift).to_le_bytes());
+    while model.len() % 4 != 0 {
+        model.push(0);
+    }
+    let at = model.len() as u32;
+    model.extend(&parm);
+    model[entry + 4..entry + 8].copy_from_slice(&at.to_le_bytes());
+    model[entry + 8..entry + 12].copy_from_slice(&12u32.to_le_bytes());
+    let mut text = String::new();
+    for line in cal.replace("lang en", &format!("lang {code}")).lines() {
+        let mut parts: Vec<&str> = line.split(" | ").collect();
+        if undecided && line.starts_with("bucket ") {
+            parts[1] = "-1000 1000 1001 1002 1003";
+        }
+        text.push_str(&parts.join(" | "));
+        text.push('\n');
+    }
+    Pack::from_parts(&model, &text).unwrap()
+}
+
+#[test]
+fn the_fourth_best_ranked_pack_is_scored_on_a_short_text() {
+    // Related languages can all rank above the right one on a short text (`Luca ha gridato`
+    // among 9 Latin packs). Three packs that rank above English and can't decide:
+    let text = "Meet me at the place";
+    let en = || english_as("en", 0.0, false);
+    let mut d = Detector::empty();
+    for code in &CODES[..3] {
+        d = d.with_pack(english_as(code, 0.05, true));
+    }
+    let undecided = d.detect(text);
+    assert!(
+        (0.1..0.5).contains(&undecided.score),
+        "the rivals must neither accept nor reject: {undecided:?}"
+    );
+    let r = d.clone().with_pack(en()).detect(text);
+    assert_eq!(r.language, Some(Lang::En), "{r:?}");
+    assert_eq!(
+        r.score,
+        Detector::empty().with_pack(en()).detect(text).score
+    );
+    // Of 20 or more letters, only the best three are: every further pack scored accepts more
+    // junk, and the ranks of longer texts are reliable
+    let long = "Meet me at the usual place at ten";
+    assert!(!d.clone().with_pack(en()).detect(long).is_language);
+    // Nor is a fifth of a short text
+    let d = d.with_pack(english_as(CODES[3], 0.05, true));
+    assert!(!d.with_pack(en()).detect(text).is_language);
+}
+
+#[test]
+fn the_seventh_best_pre_ranked_pack_gets_the_full_pass() {
+    // Six packs tie with English on the pre-rank and come first in the registry's order; on
+    // the full n-gram rank English is the best
+    let text = "Meet me at the usual place at ten";
+    let mut d = Detector::empty();
+    for code in &CODES[..6] {
+        d = d.with_pack(english_as(code, -0.05, true));
+    }
+    let r = d.with_pack(english_as("en", 0.0, false)).detect(text);
+    assert_eq!(r.language, Some(Lang::En), "{r:?}");
+}
