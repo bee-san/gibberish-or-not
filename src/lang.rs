@@ -188,6 +188,42 @@ pub(crate) mod script {
     }
 }
 
+/// `c` lower-cased: ASCII and Cyrillic (U+0400..U+045F) by arithmetic, the rest by
+/// Unicode's rules. The two blocks are most of the text this crate sees, and
+/// `char::to_lowercase` is a table search.
+#[inline]
+pub(crate) fn lower_char(c: char) -> char {
+    if c.is_ascii() {
+        return c.to_ascii_lowercase();
+    }
+    let u = c as u32;
+    if (0x400..=0x45F).contains(&u) {
+        let l = if u < 0x410 {
+            u + 0x50
+        } else if u < 0x430 {
+            u + 0x20
+        } else {
+            u
+        };
+        return char::from_u32(l).unwrap_or(c);
+    }
+    c.to_lowercase().next().unwrap_or(c)
+}
+
+/// Whether `c` is upper case, and whether it is lower case: ASCII and Cyrillic by
+/// arithmetic, the rest by Unicode's rules.
+#[inline]
+pub(crate) fn case_of(c: char) -> (bool, bool) {
+    if c.is_ascii() {
+        return (c.is_ascii_uppercase(), c.is_ascii_lowercase());
+    }
+    let u = c as u32;
+    if (0x400..=0x45F).contains(&u) {
+        return (u < 0x430, u >= 0x430);
+    }
+    (c.is_uppercase(), c.is_lowercase())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
