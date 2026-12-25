@@ -99,9 +99,17 @@ impl Lang {
     }
 
     /// The language with this ISO 639-1 code (any case), or `None` if `code` isn't one.
+    ///
+    /// A language tag such as `zh-TW`, `zh-Hans-CN` or `pt_BR` gives its language: there is one
+    /// pack per language, for all its regions and scripts.
     pub fn from_code(code: &str) -> Option<Lang> {
-        let b = code.as_bytes();
-        if b.len() != 2 || !b.iter().all(u8::is_ascii_alphabetic) {
+        let mut subtags = code.split(['-', '_']);
+        let b = subtags.next()?.as_bytes();
+        if b.len() != 2
+            || !b.iter().all(u8::is_ascii_alphabetic)
+            || !subtags
+                .all(|s| (1..=8).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_alphanumeric()))
+        {
             return None;
         }
         let code = [b[0].to_ascii_lowercase(), b[1].to_ascii_lowercase()];
@@ -240,6 +248,31 @@ mod tests {
         assert_eq!(Lang::from_code("e1"), None);
         assert_eq!(Lang::from_code("qq"), None);
         assert_eq!(Lang::Other(*b"qq").code(), "??");
+    }
+
+    #[test]
+    fn language_tags() {
+        for tag in ["zh-CN", "zh-TW", "zh_HK", "ZH-hant", "zh-Hans-CN"] {
+            assert_eq!(Lang::from_code(tag), Some(Lang::Zh), "{tag}");
+        }
+        assert_eq!(Lang::from_code("pt-BR"), Some(Lang::Pt));
+        assert_eq!(Lang::from_code("sv-SE"), Some(Lang::Other(*b"sv")));
+        for bad in [
+            "",
+            "-",
+            "zh-",
+            "-CN",
+            "zh--CN",
+            "zh CN",
+            "zhCN",
+            "zho-CN",
+            "qq-CN",
+            "zh-CN.UTF-8",
+            "zh-abcdefghi",
+            "zh-中国",
+        ] {
+            assert_eq!(Lang::from_code(bad), None, "{bad:?}");
+        }
     }
 
     #[test]

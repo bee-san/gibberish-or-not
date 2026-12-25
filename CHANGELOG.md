@@ -14,6 +14,8 @@
 - Packs with hashed n-grams (Chinese, Japanese, Korean) also use how much better a text reads
   forwards than backwards, and whether it starts with a closing mark; they can read
   characters as others (Traditional as Simplified Chinese). The other packs' results don't change.
+- `Lang::from_code` and the CLI's `--lang` also take language tags: `zh-CN`, `zh-TW` and
+  `zh-Hant` are Chinese, `pt-BR` is Portuguese. They were `None` (a usage error) before.
 
 ## 6.0.0 (unreleased)
 
