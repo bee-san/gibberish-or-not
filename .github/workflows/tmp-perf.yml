@@ -1,0 +1,28 @@
+name: tmp perf
+on:
+  push:
+    branches: ["tmp/bench-perf"]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+jobs:
+  latency:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix: {n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - run: |
+          cargo build --locked --release -q -p gib-bench
+          git worktree add /tmp/main origin/main
+          cd /tmp/main && git log -1 --oneline && cargo build --locked --release -q -p gib-bench
+      - run: |
+          grep -m1 'model name' /proc/cpuinfo; uptime
+          for i in 1 2 3 4; do
+            (cd /tmp/main && target/release/gib-bench latency --check) 2>&1 | grep -E '^LATENCY|over the budget' | sed 's/^/main /'
+            target/release/gib-bench latency --check 2>&1 | grep -E '^LATENCY|over the budget' | sed 's/^/perf /'
+          done
