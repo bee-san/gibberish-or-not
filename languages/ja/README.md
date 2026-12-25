@@ -191,6 +191,9 @@ with 50 or more characters, 278 are accepted at every sensitivity, and none is w
   22.7%; 10 to 19 characters 0 / 0.1 / 0.4%, hiragana only 0.1 / 1.7 / 3.1%.
 - Two or three characters read backwards are often a word (`とも`, `キー`), and pass.
 - Japanese in Latin letters (`konnichiwa`) isn't Japanese to this pack.
+- **Half-width katakana** isn't read as the usual katakana: `ﾊﾟｽﾜｰﾄﾞ` and `ﾌﾟﾛｸﾞﾗﾐﾝｸﾞを勉強しています` are
+  rejected, and a sentence with one such word scores lower (`このﾊﾟｽﾜｰﾄﾞは誰にも教えないでください。` 0.92
+  instead of 1.00). Full-width Latin letters and digits make no difference.
 
 ## Rebuild
 
