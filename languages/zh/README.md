@@ -163,7 +163,12 @@ The corpus has few long Chinese texts, so this used 495 introductions of random 
   only at High.
 - Classical Chinese (above): at Medium one text in five from old books is rejected, mostly short ones.
   `天下大勢，分久必合，合久必分。` is accepted only at High.
-- Short sentences with a Latin name in them, such as `他是 Taro 的弟弟。`, are rejected.
+- Short sentences with a Latin name in them, such as `他是 Taro 的弟弟。` and
+  `他的iPhone坏了，要去修理。`, are rejected.
+- Everyday characters in random order pass too often while the text is short. Of 20,000 random strings
+  made of the characters of the ten sentences in `tests/lang_zh.rs`, Medium accepts 8.6% with 2 to 4
+  characters, 23.8% with 5 to 9, and under 0.1% with 10 to 30. Characters drawn from all of CJK Unified
+  Ideographs, Extension A or Extension B are accepted at most 2 times in 5,000 at every level.
 - Until there is a Japanese pack, Japanese written mostly in kanji can be reported as Chinese: 5.2%
   of the Japanese dev texts at High.
 

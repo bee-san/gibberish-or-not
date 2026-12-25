@@ -156,3 +156,90 @@ fn english_with_a_chinese_pack_stays_english() {
     assert!(d.is_language);
     assert_eq!(d.language, Some(Lang::En));
 }
+
+/// `n` texts of 2 to 30 characters drawn from `alphabet`, always the same ones.
+fn random_texts(n: usize, alphabet: &[char]) -> Vec<String> {
+    let mut state = 20_261_225_u64;
+    let mut next = |below: usize| {
+        // SplitMix64
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        ((z ^ (z >> 31)) % below as u64) as usize
+    };
+    (0..n)
+        .map(|_| {
+            let length = 2 + next(29);
+            (0..length)
+                .map(|_| alphabet[next(alphabet.len())])
+                .collect()
+        })
+        .collect()
+}
+
+fn accepted(texts: &[String], detector: &Detector) -> usize {
+    texts
+        .iter()
+        .filter(|t| detector.detect(t).is_language)
+        .count()
+}
+
+#[test]
+fn random_characters_are_gibberish() {
+    let sets: [(&str, Vec<char>); 4] = [
+        (
+            "CJK Unified Ideographs",
+            ('\u{4e00}'..='\u{9fff}').collect(),
+        ),
+        ("Extension A", ('\u{3400}'..='\u{4dbf}').collect()),
+        ("Extension B", ('\u{20000}'..='\u{2a6df}').collect()),
+        ("Latin", ('a'..='z').collect()),
+    ];
+    for (name, set) in sets {
+        let texts = random_texts(1000, &set);
+        let n = accepted(&texts, &chinese().sensitivity(Sensitivity::High));
+        assert!(n <= 10, "{name}: {n} of 1000 accepted");
+    }
+}
+
+#[test]
+fn keyboard_mash_is_gibberish_at_high() {
+    for text in [
+        "asdfghjkl",
+        "sdkfjhsdkjfh",
+        "lkjasdf lkjwer oiuxcv",
+        "asdf我jkl的qwer",
+        "的的的的的的",
+        "啊啊啊啊啊啊啊",
+    ] {
+        for detector in [chinese(), Detector::new()] {
+            let d = detector.sensitivity(Sensitivity::High).detect(text);
+            assert!(!d.is_language, "{text:?} scored {}", d.score);
+        }
+    }
+}
+
+#[test]
+fn chinese_with_latin_words() {
+    for text in [
+        "我今天用Python写了一个小程序。",
+        "我们在Google上搜索这个问题",
+        "这个app很好用",
+    ] {
+        assert_chinese(&Detector::new(), text);
+    }
+    let d = Detector::new().detect("The word 谢谢 means thank you in Chinese");
+    assert!(d.is_language);
+    assert_eq!(d.language, Some(Lang::En));
+}
+
+/// Too short to tell: no panic, and not language at the default sensitivity.
+#[test]
+fn empty_and_one_character() {
+    for text in ["", " ", "\u{3000}", "。", "？！", "我", "𠀀"] {
+        for detector in [chinese(), Detector::new()] {
+            assert!(!detector.detect(text).is_language, "{text:?}");
+        }
+    }
+}
