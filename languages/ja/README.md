@@ -117,7 +117,7 @@ counts and once from the sources, with the same bytes.
 | 3. own junk FPR at Medium, dev (2,613 negatives) | 0.38% (Low 0.077%, High 1.22%) | ≤ 1% | pass |
 | 4. confusion, dev | of the 576 ja positives accepted at High, 573 reported as ja (99.5%) and 3 as zh; 1 of 620 zh positives reported as ja (0.16%), none of the other languages; no text of a shipped language is lost | ≥ 90%; ≤ 3%; ≥ -0.2 points | pass |
 | 5. latency, dev, four checks alternating with main on each of 20 runners | within the budget on 17 of 17 runners with other CPUs; on the EPYC 7763 5 of 12 checks passed (main: 11 of 12) | ≤ 3 µs, ≤ 30 µs | **fails on the EPYC 7763** |
-| 6. size | 408,062 bytes; the WASM module with 13 packs has WASMKB KB of the 6,100 KB allowed | ≤ 409,600 bytes | pass |
+| 6. size | 408,062 bytes; the WASM module with 13 packs has 6,022 of the 6,100 KB allowed | ≤ 409,600 bytes | pass |
 
 Latency per CPU, main → with ja. A check measures up to three times and passes if one is within the
 budget; the ranges have every measurement:
