@@ -58,8 +58,8 @@ In all, 219.5 million letters and 45.2 million words were counted (books 41.7 M)
 
 ## Model choices (dev split)
 
-Every row: `build.py --opt …`, then `gib-bench fit`, against en + es + fr + de, before Portuguese
-landed. "No accents" is the recall of the 448 dev positives that have an accent, written without
+Every row: `build.py --opt …`, then `gib-bench fit`, against en + es + fr + de, the packs on main
+that day. "No accents" is the recall of the 448 dev positives that have an accent, written without
 it; it isn't part of the corpus. "As it" is the share of all Italian positives reported as Italian.
 One sample is 0.07 points, so differences under about 0.3 points are noise.
 
@@ -86,30 +86,48 @@ What decided it:
 
 ## Numbers
 
-Measured on 2026-12-24 against en + es + fr + de (f4e6d17), on a GitHub runner. **Portuguese landed
-during that run, so the calibration has been fitted again since and these have to be measured again
-before this pack lands.** `build.py` ran twice with other hash seeds and gave the same `model.bin`
-and `build.json`.
+Measured on 2026-12-25 with the nine packs on main (en, es, fr, de, pt, nl, pl, tr, ru; c3ae705)
+and `calibration.txt` fitted against them. `build.py` ran twice with other hash seeds and gave the
+same `model.bin` and `build.json`.
 
 | gate | measured | needed |
 |---|---|---|
-| 1. recall, test (1,668 positives) | Low 95.1%, Medium 97.4%, High 98.0%; sentences at Medium 99.3% | 80 / 90 / 92%; 95% |
-| 2. shared junk false positives, dev (70,882 negatives) | Low 42 → 42, Medium 116 → 117, High 234 → 252 | at most +7 / +14 / +35 |
-| 3. own junk FPR at Medium, dev (4,171 negatives) | 0.34% | ≤ 1% |
-| 4. confusion, dev | 96.1% of the Italian accepted at High reported as it; reported as it: en 0.24%, es 1.13%, fr 0.78%, de 0.21%; no shipped language loses a text overall | ≥ 90%; ≤ 3%; ≥ -0.2 points |
-| 5. latency, dev, four runs alternating with main | p50 2.1 µs, p99 15.7–16.4 µs (main: 1.4 / 15.3–15.9 µs) | ≤ 3 µs, ≤ 30 µs |
-| 6. size | 408,312 bytes | ≤ 409,600 bytes |
+| 1. recall, test (1,668 positives) | Low 95.7%, Medium 97.7%, High 98.3%; sentences at Medium 99.3% | 80 / 90 / 92%; 95% |
+| 2. shared junk false positives, dev (70,882 negatives) | Low 51 → 53, Medium 139 → 147, High 334 → 354 | at most +7 / +14 / +35 |
+| 3. own junk FPR at Medium, dev (4,171 negatives) | 0.38% | ≤ 1% |
+| 4. confusion, dev | 95.5% of the Italian accepted at High reported as it; reported as it: pt 2.19%, es 1.84%, fr 0.85%, tr 0.38%, en and de 0.21%, nl 0.15%, pl 0.07%, ru 0%; no shipped language loses a text overall | ≥ 90%; ≤ 3%; ≥ -0.2 points |
+| 5. latency, dev, against main on the same runner | p50 +0 to +0.2 µs, p99 about the same or lower; **over the p50 budget on 3 of 6 runners**, on two of which main is too (below) | ≤ 3 µs, ≤ 30 µs |
+| 6. size | 408,313 bytes | ≤ 409,600 bytes |
 
-On the test split 3.14% of Spanish is reported as Italian, and at Low German loses 4 of 1,647 texts
-and at High French 4 of 1,699 (0.24 points each). Gate 4 is measured on dev, so this passes, but it
-would miss on test.
+Gate 5, six GitHub runners, `gib-bench latency --check` four times on each, alternating with main:
+
+| CPU | main p50 / p99 (µs) | with Italian p50 / p99 (µs) |
+|---|---|---|
+| Xeon 6973P-C | 2.3–2.4 / 17.0–17.7 | 2.3–2.6 / 15.4–17.3 |
+| EPYC 9V74 | 2.4 / 18.2–19.0 | 2.5–2.6 / 17.4–17.7 |
+| EPYC 9V74 | 2.4 / 18.0–19.2 | 2.5–2.6 / 16.9–18.6 |
+| EPYC 7763 | 2.9 / 19.5–20.4 | 3.0–3.1 / 18.7–21.0 |
+| Xeon Platinum 8573C | 3.0–3.1 / 22.9–23.4 | 3.2 / 21.6–22.3 |
+| EPYC 9V74 | 3.1–3.2 / 23.2–27.8 | 3.2–3.3 / 22.2–23.7 |
+
+Italian recall on dev is 96.4 / 98.3 / 99.2%; without the pack it is 35.9 / 46.7 / 56.8%.
+
+**The test split was run twice**, both times with this `model.bin`. The first run (95.1 / 97.4 /
+98.0%) was against en + es + fr + de. Then five more packs and new limits on how many packs are
+scored landed, and `calibration.txt` was fitted again. Nothing was chosen by the test numbers.
+
+On the test split 3.08% of Spanish is reported as Italian. Gate 4 is measured on dev, so this
+passes, but it would just miss on test.
 
 ### Limits
 
 - Very short texts: `ciao`, `sì`, `è` and `È lì.` alone are rejected at High.
 - The language of an accepted text can be wrong: `precipitevolissimevolmente` is reported as
-  Spanish, and since Portuguese landed `Mia nonna preparava sempre le lasagne la domenica.` as
-  Portuguese (rank 0.43 against 0.41).
+  Spanish and `Mia nonna preparava sempre le lasagne la domenica.` as Portuguese (rank 0.43
+  against 0.41). On dev 1.3% of the Italian texts are reported as Portuguese. `rank_offset` can't
+  fix that sentence: up to 1.42 it stays Portuguese, from 1.42 on more than 3% of Spanish is
+  reported as Italian, and from 1.43 on `computer` is too. Lowering Portuguese's offset from 1.44
+  to 1.41 fixes it, but takes Portuguese reported as such from 92.2% to 89.5%.
 
 ## Rebuild
 
