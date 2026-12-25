@@ -1213,7 +1213,20 @@ fn cmd_fit(args: &Args) -> Result<(), String> {
     let pack = Pack::from_parts(&model, &cal)
         .or_else(|_| Pack::from_parts(&model, &placeholder_calibration(lang)))
         .map_err(|e| e.to_string())?;
-    let train = corpus::load(&args.corpus, "train")?;
+    let mut train = corpus::load(&args.corpus, "train")?;
+    // A pack may bring more training examples for the weights (docs/languages.md)
+    let extra = dir.join("fit.tsv");
+    let extra = if extra.exists() {
+        corpus::load_file(&extra)?
+    } else {
+        Vec::new()
+    };
+    let sources = if extra.is_empty() {
+        "the train split"
+    } else {
+        "the train split and fit.tsv"
+    };
+    train.extend(extra);
     let dev = corpus::load(&args.corpus, "dev")?;
     let r = fit::fit(
         pack,
@@ -1232,6 +1245,7 @@ fn cmd_fit(args: &Args) -> Result<(), String> {
             },
         },
         args.l2,
+        sources,
     )?;
     // Check that the library accepts it
     Pack::from_parts(&model, &r.calibration)

@@ -17,10 +17,11 @@ import packlib  # noqa: E402
 
 TEXT = "我们明天见。今天天气很好。我们去公园散步吧。他明天去学校。你们今天去哪里？" * 20
 WORDS = {"我们": 3, "明天": 4, "今天": 4, "天气": 5, "很好": 5, "公园": 6, "散步": 7, "学校": 6, "你们": 4, "哪里": 5, "去": 3, "见": 5, "他": 3}
+FOLD = {"們": "们", "見": "见", "氣": "气"}  # Traditional characters the pack reads as Simplified
 
 
-# The classifier's features, as in src/pack.rs FEATURES (the test fails to load the pack
-# when they differ)
+# The classifier's base features, the first ones in src/pack.rs FEATURES (the test fails to
+# load the pack when they differ)
 FEATURES = ["bias", "ngram", "coverage", "wordscore", "odd_case", "decoder_symbols", "symbols",
             "punctuation", "foreign", "spaced", "token_length", "identifiers", "unbalanced",
             "covered_nospace", "ngram_nospace", "coverage_nospace", "wordscore_nospace",
@@ -36,7 +37,7 @@ def main():
     hashed = packlib.hashed_tables(counts, 3, [10, 10, 10], min_count=1)
     out = os.path.join(HERE, "hashed-za.bin")
     params = {"lambda": -4.0, "max_word_chars": 4, "seg_min_letters": 2, "rank_offset": 2.0}
-    n = packlib.write_model(out, "za", ["han"], params, hashed=hashed, words=WORDS)
+    n = packlib.write_model(out, "za", ["han"], params, hashed=hashed, words=WORDS, fold=FOLD)
     print(f"wrote {out} ({n} bytes)")
     w = ["0"] * len(FEATURES)
     w[FEATURES.index("coverage")] = "4"

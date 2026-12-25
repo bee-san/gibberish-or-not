@@ -80,3 +80,42 @@ fn spaced_han_tokens_are_segmented_like_unspaced_text() {
     assert!((spaced - 1.0).abs() < 1e-6, "coverage {spaced}");
     assert!((unspaced - 1.0).abs() < 1e-6, "coverage {unspaced}");
 }
+
+/// The feature called `name` of `text` for the fixture pack.
+fn feature(text: &str, name: &str) -> f32 {
+    let i = Detector::feature_names()
+        .iter()
+        .position(|&n| n == name)
+        .expect("a feature's name");
+    detector().features(text)[0].1[i]
+}
+
+#[test]
+fn folded_characters_read_as_what_they_fold_to() {
+    // The model only knows the Simplified characters; its FOLD section has these Traditional ones
+    let all = |t: &str| detector().features(t)[0].1.clone();
+    assert_eq!(all("我們明天見"), all("我们明天见"));
+    assert_eq!(all("天氣很好"), all("天气很好"));
+    // A Traditional character without an entry stays unknown
+    assert!(features("學校").0 < features("学校").0);
+}
+
+#[test]
+fn text_fits_better_forwards_than_backwards() {
+    let text = "今天天气很好我们去公园散步吧";
+    let reversed: String = text.chars().rev().collect();
+    let (f, b) = (feature(text, "forward"), feature(&reversed, "forward"));
+    assert!(f > 0.5, "{f}");
+    assert!((f + b).abs() < 1e-5, "{f} and {b} are the same difference");
+    // Only the first 64 letters are compared, and one letter has no direction
+    assert!(feature(&text.repeat(10), "forward") > 0.5);
+    assert_eq!(feature("见", "forward"), 0.0);
+}
+
+#[test]
+fn a_mark_that_ends_sentences_stands_out_at_the_start() {
+    assert_eq!(feature("。见天明们我", "leading_mark"), 1.0);
+    assert_eq!(feature(" ，去公园", "leading_mark"), 1.0);
+    assert_eq!(feature("我们明天见。", "leading_mark"), 0.0);
+    assert_eq!(feature("「我们明天见」", "leading_mark"), 0.0);
+}
