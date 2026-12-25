@@ -102,7 +102,7 @@ same `model.bin` and `build.json`.
 | 2. shared junk false positives, dev (70,882 negatives) | Low 53 → 57, Medium 147 → 156, High 354 → 381 | at most +7 / +14 / +35 | passes |
 | 3. own junk at Medium, dev (2,608 negatives) | 0.38% | ≤ 1% | passes |
 | 4. confusion, dev | all accepted Chinese reported as it; no other language with a pack reported as Chinese; no other language's recall changes | ≥ 90%; ≤ 3%; ≥ -0.2 points | passes |
-| 5. latency, against main on the same runner | within the budget on 6 of 6 runners: p50 1.3 to 2.8 µs, 0.1 to 0.6 µs more than main; p99 13.7 to 19.9 µs | ≤ 3 µs, ≤ 30 µs | passes |
+| 5. latency, against main on the same runner | within the budget on 6 of 6 runners: p50 1.1 to 2.8 µs, at most 0.6 µs more than main; p99 12.6 to 19.3 µs | ≤ 3 µs, ≤ 30 µs | passes |
 | 6. size | 398,170 bytes | ≤ 409,600 bytes | passes |
 
 Gate 5, six GitHub runners, `gib-bench latency --check` four times on each, alternating with main
@@ -110,12 +110,12 @@ Gate 5, six GitHub runners, `gib-bench latency --check` four times on each, alte
 
 | CPU | main p50 / p99 (µs) | with Chinese p50 / p99 (µs) |
 |---|---|---|
-| EPYC 9V45 | 1.0–1.1 / 12.3–14.6 | 1.3–1.4 / 14.4–15.2 |
-| Xeon 6975P-C | 1.5 / 13.7–13.8 | 2.1 / 13.7–13.9 |
-| Xeon 6975P-C | 1.6–2.0 / 14.2–14.9 | 2.1 / 14.3–15.1 |
-| EPYC 9V74 | 2.1–2.2 / 16.2–17.0 | 2.3 / 16.0–17.4 |
-| EPYC 7763 | 2.5–2.6 / 17.7–18.4 | 2.7 / 17.3–18.5 |
-| EPYC 7763 | 2.6–2.7 / 19.9–20.3 | 2.8 / 19.3–19.9 |
+| EPYC 9V45 | 1.0–1.2 / 13.2–14.6 | 1.1–1.2 / 12.6–13.9 |
+| Xeon 6975P-C | 1.5–1.6 / 13.6–14.2 | 2.1 / 13.7–14.2 |
+| Xeon 6973P-C | 2.1–2.2 / 15.1–16.6 | 2.3 / 14.8–16.9 |
+| EPYC 9V74 | 2.1 / 15.9–16.8 | 2.3 / 16.1–16.5 |
+| EPYC 7763 | 2.5–2.6 / 17.6–17.9 | 2.7 / 17.2–18.0 |
+| EPYC 7763 | 2.6 / 18.7–19.1 | 2.7–2.8 / 18.1–19.3 |
 
 On dev: 84.6 / 91.8 / 94.9% without phrases, sentences 83.1 / 91.1 / 94.4%, phrases 57.9 / 73.1 /
 84.8%.
