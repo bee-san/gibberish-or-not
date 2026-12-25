@@ -40,7 +40,8 @@ const REFERENCE_RANK_OFFSET: f32 = 1.414_973_3;
 const CJK_WINDOW_CHARS: usize = MAX_TOKEN_CHARS;
 /// Han and kana characters segmented per text (their own budget: a run of them is a whole
 /// sentence, and their words are short, so a lookup per character and word length costs
-/// about what `SEGMENT_BUDGET` letters of an alphabetic script do).
+/// about what `SEGMENT_BUDGET` letters of an alphabetic script do). The characters after it
+/// is spent don't count in the word features: they would make a long text look unknown.
 const CJK_SEGMENT_BUDGET: u32 = 128;
 /// At most this many unknown tokens per text are checked for being one letter off a word.
 const NEAR_MISS_TOKENS: usize = 8;
@@ -535,6 +536,8 @@ pub(crate) fn features_from(
     let mut nbuf = [0u8; 4 * MAX_TOKEN_CHARS];
     let mut nbounds = [0u8; MAX_TOKEN_CHARS + 1];
     let mut cjk_budget = if segment { CJK_SEGMENT_BUDGET } else { 0 };
+    // Han and kana the budget didn't reach: neither known nor unknown
+    let (mut unread, mut unread_tokens) = (0u32, 0u32);
     let (mut unknown_tokens, mut unknown_lower) = (0u32, 0u32);
     // Tokens to check for being one letter off a word, with their own log10 P (or None)
     let mut suspects = [(0usize, f32::NEG_INFINITY); NEAR_MISS_TOKENS];
@@ -562,8 +565,20 @@ pub(crate) fn features_from(
         // Han and kana have no spaces between words, also where a text has spaces (a name
         // `田口 翔太郎` in a sentence): their tokens get the rules and the budget of unspaced text
         let cjk = t.script & (script::HAN | script::KANA) != 0;
+        let mut letters_here = letters_here;
         let w = if cjk && usize::from(t.letters) > CJK_WINDOW_CHARS {
-            cjk_windows(pack, word, &mut cjk_budget)
+            let (w, read) = cjk_windows(pack, word, segment, &mut cjk_budget);
+            unread += letters_here - read.min(letters_here);
+            letters_here = read.min(letters_here);
+            if letters_here == 0 {
+                unread_tokens += 1;
+                continue;
+            }
+            w
+        } else if cjk && segment && letters_here > cjk_budget {
+            unread += letters_here;
+            unread_tokens += 1;
+            continue;
         } else if cjk {
             word_evidence(
                 pack,
@@ -605,8 +620,9 @@ pub(crate) fn features_from(
             n_suspects += 1;
         }
     }
+    let read = (letters - unread.min(letters)).max(1) as f32;
     let mut near_miss = 0u32;
-    if pack.has_words() && (known as f32) >= NEAR_MISS_MIN_COVERAGE * letters as f32 {
+    if pack.has_words() && (known as f32) >= NEAR_MISS_MIN_COVERAGE * read {
         for &(ti, own) in &suspects[..n_suspects] {
             let t = &a.toks[ti];
             if is_near_miss(
@@ -621,8 +637,8 @@ pub(crate) fn features_from(
         }
     }
     let lf = letters as f32;
-    let coverage = known as f32 / lf;
-    let wordscore = wsum / lf;
+    let coverage = known as f32 / read;
+    let wordscore = wsum / read;
     let spaced = if chunks_with_words >= 2 { 1.0 } else { 0.0 };
     let nonspace = a.nonspace.max(1) as f32;
     let odd = if a.cased > 0 {
@@ -653,7 +669,7 @@ pub(crate) fn features_from(
         ngram * (1.0 - spaced),
         coverage * (1.0 - spaced),
         wordscore * (1.0 - spaced),
-        unknown_tokens as f32 / ntoks.max(1) as f32,
+        unknown_tokens as f32 / (ntoks - unread_tokens).max(1) as f32,
         if a.upper_letters > 0 && a.lower_letters > 0 {
             unknown_lower as f32 / lf
         } else {
@@ -780,7 +796,7 @@ pub(crate) fn word_logp(pack: &Pack, word: &str) -> Option<f32> {
 
 /// Word evidence of a long run of Han or kana, window by window (a window may cut a word:
 /// at most one per window).
-fn cjk_windows(pack: &Pack, word: &str, budget: &mut u32) -> WordEvidence {
+fn cjk_windows(pack: &Pack, word: &str, segment: bool, budget: &mut u32) -> (WordEvidence, u32) {
     let mut buf = [0u8; 4 * MAX_TOKEN_CHARS];
     let mut bounds = [0u8; MAX_TOKEN_CHARS + 1];
     let mut out = WordEvidence {
@@ -788,40 +804,34 @@ fn cjk_windows(pack: &Pack, word: &str, budget: &mut u32) -> WordEvidence {
         known: 0,
         whole: None,
     };
-    let mut start = 0usize;
-    let mut chars = 0usize;
-    for (i, _) in word.char_indices() {
-        if chars == CJK_WINDOW_CHARS {
-            let w = word_evidence(
-                pack,
-                &word[start..i],
-                false,
-                false,
-                budget,
-                None,
-                &mut buf,
-                &mut bounds,
-            );
-            out.logp += w.logp;
-            out.known += w.known;
-            start = i;
-            chars = 0;
+    let mut read = 0u32;
+    let mut rest = word;
+    while !rest.is_empty() {
+        let end = rest
+            .char_indices()
+            .nth(CJK_WINDOW_CHARS)
+            .map_or(rest.len(), |(i, _)| i);
+        let (window, after) = rest.split_at(end);
+        let letters = window.chars().filter(|c| c.is_alphabetic()).count() as u32;
+        if segment && letters > *budget {
+            break;
         }
-        chars += 1;
+        let w = word_evidence(
+            pack,
+            window,
+            false,
+            false,
+            budget,
+            Some(letters),
+            &mut buf,
+            &mut bounds,
+        );
+        out.logp += w.logp;
+        out.known += w.known;
+        read += letters;
+        rest = after;
     }
-    let w = word_evidence(
-        pack,
-        &word[start..],
-        false,
-        false,
-        budget,
-        None,
-        &mut buf,
-        &mut bounds,
-    );
-    out.logp += w.logp;
-    out.known += w.known;
-    out
+    (out, read)
 }
 
 /// What the word model says about one token.

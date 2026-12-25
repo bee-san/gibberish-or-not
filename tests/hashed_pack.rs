@@ -119,3 +119,18 @@ fn a_mark_that_ends_sentences_stands_out_at_the_start() {
     assert_eq!(feature("我们明天见。", "leading_mark"), 0.0);
     assert_eq!(feature("「我们明天见」", "leading_mark"), 0.0);
 }
+
+#[test]
+fn long_texts_keep_their_word_coverage() {
+    // Only the first 128 characters are split into words; the rest are neither known nor unknown
+    let text = "我们今天去公园。";
+    let short = feature(&text.repeat(4), "coverage");
+    assert!(short > 0.5, "{short}");
+    for n in [20, 100] {
+        let long = feature(&text.repeat(n), "coverage");
+        assert!((long - short).abs() < 0.05, "{n}: {long}, {short}");
+        // The same in one run without punctuation, read in windows
+        let run = feature(&text.replace('。', "").repeat(n), "coverage");
+        assert!((run - short).abs() < 0.1, "{n}: {run}, {short}");
+    }
+}
