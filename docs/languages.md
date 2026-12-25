@@ -156,8 +156,10 @@ packs (next section).
 ## Budget
 
 - `model.bin` + `calibration.txt` <= **400 KB** (409,600 bytes) per language. English has 1 MB.
-- All 13 languages <= **5.5 MB** in the WASM module after `wasm-opt -Oz`
-  (`gib-bench sizes --wasm`). English with the code is 1.23 MB today.
+- All 13 languages <= **6.1 MB** (6,100 KB) in the WASM module after `wasm-opt -Oz`
+  (`gib-bench sizes --wasm`). It was 5.5 MB until 25 December 2026, which 13 packs at the size
+  allowed above can't meet: with 12 packs the module has 5,624 KB (5,326 KB of packs, 299 KB of
+  code and passwords), and a thirteenth adds up to 400 KB.
 - Change a budget only with measurements and gib-lead's agreement.
 
 ## How detection works with many languages
