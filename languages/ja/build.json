@@ -1,0 +1,82 @@
+{
+ "inputs": {
+  "tatoeba-ja/jpn_sentences_detailed.tsv.bz2": "4b4079757844ea2512d8bca1ee2348a8ba01f46cc1a7432b105c5349b4794c04",
+  "commonvoice-ja/sentence-collector.txt": "964acfaa4c6ed0f968fbeb152300ab800bb30fce5b2e4c234201ffb3a971598b",
+  "commonvoice-ja/yumie-text-1.txt": "97e4f3214c4477c3b6402cd719b784b73c8b7c29968b0f37b2bd8290d68f97ae",
+  "massive/amazon-massive-dataset-1.1.tar.gz": "4cba5faa11c71437928e17cb1b9b3d8b8e727e7ea363a3a9a8045e19c0491577",
+  "globalvoices-ja/jp.txt.gz": "334f9f2acf0244d71606a54edee5a943a7cb797a10a076293fd08f06ef7d021d",
+  "wikinews-ja/jawikinews-20261201-pages-articles.xml.bz2": "5840b06a51fc672a70e081e9acbc3117a4c71b04d64d36307aef4eef81c05e04",
+  "aozora/list.zip": "a615fa6ddb6ef3e0ad598337f5d08f1570c3d2aa51cc5d43a62998ca904905be",
+  "aozora/aozorabunko_text-0984f7dc.tar.gz": "80fa0b2934e71174bc2ad052ff8829568095d5a8cead5c05055d7c1bf0a41f6e",
+  "wikidata-ja/descriptions.tsv.gz": "482c7b2f6822175a35e74990f63cb3a7b4fc7cca9a5530a41d063bc8c90025b6",
+  "sudachidict/core_lex.zip": "e826394f06b19a699811058f3096629193cf90c8a9b37e2edeaf1e30c76a71d1"
+ },
+ "options": {
+  "w_tatoeba": 6.0,
+  "w_spoken": 4.0,
+  "w_gv": 1.5,
+  "w_news": 2.0,
+  "w_books": 0.5,
+  "w_old": 1.0,
+  "w_verse": 4.0,
+  "w_facts": 1.0,
+  "w_names": 0.125,
+  "bits1": 13,
+  "bits2": 16,
+  "bits3": 14,
+  "backward": 0.4,
+  "miss1": -1.0,
+  "miss2": -1.0,
+  "miss3": 0.0,
+  "top": 4.0,
+  "max_words": 51500,
+  "candidates": 160000,
+  "word_chars": 5,
+  "unknown": 3.0,
+  "rank_offset": 4.5
+ },
+ "texts": {
+  "letters": {
+   "tatoeba": 467506,
+   "spoken": 473811,
+   "gv": 3149257,
+   "names": 2866927,
+   "news": 1797797,
+   "books": 13830513,
+   "old": 4952725,
+   "verse": 2462565,
+   "facts": 7621522
+  },
+  "heldout_dropped": {
+   "aozora works": 43,
+   "books": 70,
+   "facts": 41,
+   "gv": 19,
+   "news": 3,
+   "old": 1,
+   "spoken": 10,
+   "tatoeba": 228
+  }
+ },
+ "fit_examples": 7024,
+ "ngrams": [
+  {
+   "order": 1,
+   "wanted": 5897,
+   "kept": 4166
+  },
+  {
+   "order": 2,
+   "wanted": 465930,
+   "kept": 62243
+  },
+  {
+   "order": 3,
+   "wanted": 1455220,
+   "kept": 15587
+  }
+ ],
+ "words": 51500,
+ "model_bytes": 404344,
+ "model_sha256": "72332d9f942291e6236769857fa2b37bcb1e150565bcffad6bf333e12865c8ca"
+}
