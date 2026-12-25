@@ -245,6 +245,35 @@ it is a second opinion.
   with 9 packs `Zagon marchewki.` (pl) and `fall'n tip tip tap` (an English line in the German
   slice) are lost.
 
+**Speed: the same answers, faster.** With the Russian pack on main the p50 was 3.0 µs on the
+slowest GitHub runners, at the limit of gate 5, and Italian, Chinese, Japanese and Korean
+were still to come. No scoring changed; the passes were made cheaper (25 December 2026):
+
+- `text::analyze` reads the text once instead of five times: the chunk scan, the identifier
+  test and the tokenizer share what they find, and periodicity is tracked as the letters go
+  by instead of in a second pass with 1.5 KB of stack buffers. ASCII punctuation, casing and
+  folding have fast paths, and Cyrillic case folding is arithmetic.
+- The dense n-gram pass hoists its table slices, keeps the context as a rolling base-`alpha`
+  number (no division per letter) and reads ASCII tokens as bytes. A pack's rank offset is
+  resolved when the pack is loaded, not for every text.
+- The word pass makes its normalise buffers once per pack instead of once per token, and the
+  tokenizer hands it the token's letter count.
+- `best_in` allocates no pack list for a text under 12 letters.
+
+Every dev sample's score, language, verdicts and 22 features are bit-identical to main
+(89,623 samples) and `gib-bench gate` passes. Four runs alternating with main on each of six
+GitHub runners, p50 / p99:
+
+| CPU | main | this change |
+|---|---|---|
+| AMD EPYC 9V45 | 1.4–1.5 / 12.6–13.4 µs | 0.96–1.0 / 11.2–12.2 µs |
+| Intel Xeon 6973P-C | 2.2 / 14.9–15.3 µs | 1.2 / 12.9–13.3 µs |
+| Intel Xeon 6975P-C | 2.4 / 16.1–16.2 µs | 1.3–1.4 / 14.0–14.5 µs |
+| Xeon Platinum 8573C | 2.9–3.0 / 19.1–20.0 µs | 2.2–2.3 / 16.4–17.2 µs |
+| AMD EPYC 7763 | 3.1–3.2 / 20.8–21.9 µs | 2.5 / 18.7–20.5 µs |
+
+That leaves about 0.5 µs at p50 on the slowest runner for the four packs still to come.
+
 **The CLI has no dependencies** (feature `cli`), instead of clap: the library pulls in
 nothing for it.
 
