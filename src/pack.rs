@@ -120,8 +120,9 @@ fn f32_at(b: &[u8], o: usize) -> f32 {
 
 // --------------------------------------------------------------------- calibration --
 
-/// The classifier's features, in the order of a calibration file's weights.
-pub(crate) const FEATURES: [&str; 22] = [
+/// The classifier's features, in the order of a calibration file's weights. The ones after
+/// [`BASE_FEATURES`] are 0 for packs with dense n-grams, whose calibrations leave them out.
+pub(crate) const FEATURES: [&str; 24] = [
     "bias",
     "ngram",
     "coverage",
@@ -144,8 +145,14 @@ pub(crate) const FEATURES: [&str; 22] = [
     "near_miss",
     "repeats",
     "variety",
+    "forward",
+    "leading_mark",
 ];
 pub(crate) const N_FEATURES: usize = FEATURES.len();
+
+/// The features every calibration has weights for. A calibration's `features` line may stop
+/// after any later one; the rest have weight 0.
+pub(crate) const BASE_FEATURES: usize = 22;
 
 /// One length bucket of a calibration: texts of `lo..=hi` characters, the classifier's weights,
 /// the logits that map to scores 0, 0.5 (High), 0.75 (Medium), 0.9 (Low) and 1, and the
@@ -201,7 +208,7 @@ pub(crate) struct Calibration {
 
 impl Calibration {
     /// Parses `calibration.txt`. Lines: `gon-calibration 1`, `lang xx`, `features <names>`
-    /// (must be [`FEATURES`]), `gate <rank>` and `pregate <rank>` (optional), then one
+    /// (the first of [`FEATURES`], at least [`BASE_FEATURES`]), `gate <rank>` and `pregate <rank>` (optional), then one
     /// `bucket <lo> <hi> <weights...> | <5 anchors> [| <gate>]` per length bucket, from 1
     /// character up. `#` starts a comment.
     pub fn parse(text: &str) -> Result<Calibration, PackError> {
@@ -209,6 +216,7 @@ impl Calibration {
         let mut header = false;
         let mut gate = f32::NEG_INFINITY;
         let mut pregate = f32::NEG_INFINITY;
+        let mut named = BASE_FEATURES;
         for (n, line) in text.lines().enumerate() {
             let line = line.split('#').next().unwrap_or("").trim();
             if line.is_empty() {
@@ -239,16 +247,18 @@ impl Calibration {
                         .ok_or(err)?;
                 }
                 Some("features") => {
-                    if !it.eq(FEATURES.iter().copied()) {
+                    let names: Vec<&str> = it.collect();
+                    if names.len() < BASE_FEATURES || !FEATURES.starts_with(&names) {
                         return Err(err);
                     }
+                    named = names.len();
                 }
                 Some("bucket") => {
                     let fields: Vec<&str> = it.collect();
                     let num = |s: &str| s.parse::<f32>().map_err(|_| err.clone());
-                    let plain = 2 + N_FEATURES + 1 + 5;
+                    let plain = 2 + named + 1 + 5;
                     let gated = fields.len() == plain + 2 && fields[plain] == "|";
-                    if (fields.len() != plain && !gated) || fields[2 + N_FEATURES] != "|" {
+                    if (fields.len() != plain && !gated) || fields[2 + named] != "|" {
                         return Err(err);
                     }
                     let bucket_gate = if gated {
@@ -266,11 +276,11 @@ impl Calibration {
                         num(fields[1])? as u32
                     };
                     let mut w = [0f32; N_FEATURES];
-                    for (x, s) in w.iter_mut().zip(&fields[2..2 + N_FEATURES]) {
+                    for (x, s) in w.iter_mut().zip(&fields[2..2 + named]) {
                         *x = num(s)?;
                     }
                     let mut anchors = [0f32; 5];
-                    for (x, s) in anchors.iter_mut().zip(&fields[3 + N_FEATURES..plain]) {
+                    for (x, s) in anchors.iter_mut().zip(&fields[3 + named..plain]) {
                         *x = num(s)?;
                     }
                     if w.iter().chain(anchors.iter()).any(|v| !v.is_finite())
@@ -322,14 +332,23 @@ impl Calibration {
         self.gate.max(self.bucket(chars).gate)
     }
 
+    /// How many features the calibration names: up to the last one with a weight.
+    fn named(&self) -> usize {
+        (BASE_FEATURES..N_FEATURES)
+            .rev()
+            .find(|&i| self.buckets.iter().any(|b| b.w[i] != 0.0))
+            .map_or(BASE_FEATURES, |i| i + 1)
+    }
+
     /// Writes the calibration back as text.
     pub fn to_text(&self, lang: Lang) -> String {
         use core::fmt::Write;
+        let named = self.named();
         let mut s = String::new();
         let _ = writeln!(s, "gon-calibration 1");
         let _ = writeln!(s, "lang {}", lang.code());
         let _ = write!(s, "features");
-        for f in FEATURES {
+        for f in &FEATURES[..named] {
             let _ = write!(s, " {f}");
         }
         let _ = writeln!(s);
@@ -346,7 +365,7 @@ impl Calibration {
             } else {
                 let _ = write!(s, "{}", b.hi);
             }
-            for w in b.w {
+            for w in &b.w[..named] {
                 let _ = write!(s, " {w}");
             }
             let _ = write!(s, " |");
@@ -365,6 +384,9 @@ impl Calibration {
 // ---------------------------------------------------------------------------- model --
 
 const MODEL_MAGIC: &[u8; 4] = b"GONM";
+/// The characters a `FOLD` section can map (CJK Unified Ideographs).
+const HAN_BLOCK: core::ops::Range<u32> = 0x4E00..0xA000;
+
 /// The most lower-case overrides a pack may have (Turkish needs 2).
 const MAX_CASE_OVERRIDES: usize = 16;
 const PACK_MAGIC: &[u8; 4] = b"GONP";
@@ -398,6 +420,9 @@ pub struct Pack {
     scripts: u8,
     bytes: Bytes,
     pub(crate) case_overrides: Vec<(char, char)>,
+    /// What each character from U+4E00 to U+9FFF is read as (`FOLD`: Traditional Chinese as
+    /// Simplified), 0 for itself; empty without the section.
+    fold: Box<[u16]>,
     /// Symbol of each char below U+0250 and in U+0400..U+0530 (Cyrillic), `NONE` if not in
     /// the alphabet; the rest of the alphabet, sorted by char, for a binary search.
     low: Box<[u16]>,
@@ -632,6 +657,19 @@ impl Pack {
             }
         }
 
+        // Folded Han characters: pairs of (from, to), 2 bytes each
+        let mut fold: Box<[u16]> = Box::new([]);
+        if let Some(s) = section(b"FOLD")? {
+            fold = alloc::vec![0u16; HAN_BLOCK.len()].into_boxed_slice();
+            for i in 0..s.len() / 4 {
+                let (from, to) = (u16_at(s, 4 * i), u16_at(s, 4 * i + 2));
+                if !HAN_BLOCK.contains(&u32::from(from)) || !HAN_BLOCK.contains(&u32::from(to)) {
+                    return Err(PackError::Invalid("FOLD"));
+                }
+                fold[(u32::from(from) - HAN_BLOCK.start) as usize] = to;
+            }
+        }
+
         // Alphabet
         let mut entries: Vec<(u32, u16)> = Vec::new();
         let mut alpha = 0u16;
@@ -754,6 +792,7 @@ impl Pack {
             scripts,
             bytes: Bytes::Static(&[]),
             case_overrides,
+            fold,
             low: Box::new([]),
             cyrillic: Box::new([]),
             rest: Vec::new(),
@@ -869,6 +908,13 @@ impl Pack {
                     return to;
                 }
             }
+        }
+        if !self.fold.is_empty() && HAN_BLOCK.contains(&(c as u32)) {
+            let to = self.fold[(c as u32 - HAN_BLOCK.start) as usize];
+            return match char::from_u32(u32::from(to)) {
+                Some(t) if to != 0 => t,
+                _ => c,
+            };
         }
         crate::lang::lower_char(c)
     }
@@ -1007,6 +1053,28 @@ impl Pack {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn calibrations_may_leave_out_the_later_features() {
+        let cal = |n: usize, last: &str| {
+            let mut w = alloc::vec!["0"; n];
+            w[n - 1] = last;
+            alloc::format!(
+                "gon-calibration 1\nlang en\nfeatures {}\nbucket 1 inf {} | 0 1 2 3 4\n",
+                FEATURES[..n].join(" "),
+                w.join(" ")
+            )
+        };
+        let base = Calibration::parse(&cal(BASE_FEATURES, "2")).unwrap();
+        assert_eq!(base.buckets[0].w[BASE_FEATURES - 1], 2.0);
+        assert!(base.buckets[0].w[BASE_FEATURES..].iter().all(|&w| w == 0.0));
+        for n in BASE_FEATURES..=N_FEATURES {
+            let text = cal(n, "2");
+            let c = Calibration::parse(&text).unwrap();
+            assert_eq!(c.to_text(Lang::En), text);
+        }
+        assert!(Calibration::parse(&cal(BASE_FEATURES - 1, "2")).is_err());
+    }
 
     #[test]
     fn calibration_gates_parse_and_round_trip() {

@@ -16,29 +16,14 @@ use crate::corpus::{Label, Sample};
 /// report's buckets (1-9, 10-19, 20-49, 50-199, 200+).
 pub const BUCKETS: [u32; 11] = [1, 4, 6, 8, 10, 15, 20, 30, 50, 100, 200];
 /// The classifier's weights are fitted per group of buckets (more data per fit), the
-/// anchors per bucket: the first bucket of each group. A group with few positives is merged
-/// into the one before it ([`weight_groups`]).
+/// anchors per bucket: the first bucket of each group.
 pub const WEIGHT_GROUPS: [u32; 4] = [1, 10, 20, 50];
 
-/// The group of `groups` (their first buckets) that a text of `chars` characters is in.
-fn group_of(groups: &[u32], chars: u32) -> usize {
-    groups.iter().rposition(|&lo| chars >= lo).unwrap_or(0)
-}
-
-/// [`WEIGHT_GROUPS`], but a group with fewer than [`FEW_POSITIVES`] train positives (their
-/// lengths in characters: `train_pos`) is part of the one before it. Korean has two of 50 or
-/// more characters; with the weights fitted on those, a pack rejected all of 462 news
-/// sentences of 50-99 characters at Low.
-fn weight_groups(train_pos: &[u32]) -> Vec<u32> {
-    let mut groups = WEIGHT_GROUPS.to_vec();
-    for g in (1..groups.len()).rev() {
-        let end = groups.get(g + 1).copied().unwrap_or(u32::MAX);
-        let here = |c: &&u32| (groups[g]..end).contains(*c);
-        if train_pos.iter().filter(here).count() < FEW_POSITIVES {
-            groups.remove(g);
-        }
-    }
-    groups
+fn group_of(chars: u32) -> usize {
+    WEIGHT_GROUPS
+        .iter()
+        .rposition(|&lo| chars >= lo)
+        .unwrap_or(0)
 }
 
 /// One training example.
@@ -259,13 +244,11 @@ pub const GATE_MARGIN: f32 = 0.3;
 /// such train or dev positive's are rejected before the full n-gram pass (`pregate`).
 pub const PREGATE_MARGIN: f32 = 0.3;
 
-/// Fewer positives than this say little about a length: a weight group with fewer in train
-/// is merged ([`weight_groups`]), and in budget mode a length bucket with fewer in train and
-/// dev together has its thresholds set by its whole group's ([`threshold_positives`]) and no
-/// n-gram gate of its own. The others have a gate below their lowest positive, with the
-/// margin: longer texts fit a language better, so the one gate of all lengths (set by the
-/// shortest texts) lets most junk of 20+ characters through to the word model.
-pub const FEW_POSITIVES: usize = 40;
+/// In budget mode a length bucket with at least this many train and dev positives gets an
+/// n-gram gate of its own: below its lowest positive, with the margin. Longer texts fit a
+/// language better, so the one gate of all lengths (set by the shortest texts) lets most
+/// junk of 20+ characters through to the word model.
+pub const BUCKET_GATE_MIN: usize = 20;
 
 /// How a pack's thresholds are set (docs/languages.md, "Calibration").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -607,16 +590,15 @@ fn detector_others(lang: Lang) -> Detector {
 }
 
 /// The positive logits to set each bucket's thresholds by in budget mode: the bucket's own,
-/// or, with fewer than [`FEW_POSITIVES`] in train (`train_pos`) and dev, those of its whole
-/// weight group (the same weights, so the same scale). A threshold is put at a positive's
-/// logit, so a bucket with a single one gets that text's logit as its threshold and rejects
-/// most others: Turkish has one dev positive of 100-199 characters, and its pack accepted 24%
-/// of such texts.
-fn threshold_positives(pos: &[Vec<f64>], train_pos: &[usize], groups: &[u32]) -> Vec<Vec<f64>> {
-    let group = |b: usize| group_of(groups, BUCKETS[b]);
+/// or, with fewer than [`BUCKET_GATE_MIN`], those of its whole weight group (the same
+/// weights, so the same scale). A threshold is put at a positive's logit, so a bucket with a
+/// single one gets that text's logit as its threshold and rejects most others: Turkish has
+/// one dev positive of 100-199 characters, and its pack accepted 24% of such texts.
+fn threshold_positives(pos: &[Vec<f64>]) -> Vec<Vec<f64>> {
+    let group = |b: usize| group_of(BUCKETS[b]);
     (0..pos.len())
         .map(|b| {
-            if pos[b].len() + train_pos[b] >= FEW_POSITIVES {
+            if pos[b].len() >= BUCKET_GATE_MIN {
                 return pos[b].clone();
             }
             (0..pos.len())
@@ -695,7 +677,6 @@ fn budget_thresholds(
     dev_samples: &[Sample],
     dv: &[(Option<Example>, bool, bool)],
     dev: &[Dev],
-    groups: &[u32],
     targets: Targets,
     thresholds: &mut [[f64; 3]],
     lines: &mut Vec<String>,
@@ -721,8 +702,7 @@ fn budget_thresholds(
         bucket_neg[bucket_of(s.chars() as u32)] += 1;
     }
     let own_pos: Vec<Vec<f64>> = dev.iter().map(|d| d.pos.clone()).collect();
-    let train_pos: Vec<usize> = dev.iter().map(|d| d.train_pos).collect();
-    let positives = threshold_positives(&own_pos, &train_pos, groups);
+    let positives = threshold_positives(&own_pos);
     let allocate = |pairs: &[(Vec<f64>, Vec<f64>)], budget: f64, caps: &[f64]| {
         let t = allocate_with(pairs, budget, Some(caps), true);
         if targets.spend_rest {
@@ -802,7 +782,7 @@ fn budget_thresholds(
 
 /// Budget mode's extra gates, from the train and dev positives (`examples`), given the
 /// calibration's gate: the pre-gate (below every positive of 12+ letters' pre-rank, by
-/// [`PREGATE_MARGIN`]), and a gate per length bucket with [`FEW_POSITIVES`] positives
+/// [`PREGATE_MARGIN`]), and a gate per length bucket with [`BUCKET_GATE_MIN`] positives
 /// (below its lowest positive's rank, by [`GATE_MARGIN`]; `-inf` where that isn't above
 /// `gate`).
 pub fn budget_gates(
@@ -822,7 +802,7 @@ pub fn budget_gates(
                 .filter(|e| bucket_of(e.chars) == b)
                 .map(|e| e.rank)
                 .collect();
-            if ranks.len() < FEW_POSITIVES {
+            if ranks.len() < BUCKET_GATE_MIN {
                 return f32::NEG_INFINITY;
             }
             let low = ranks.iter().copied().fold(f32::INFINITY, f32::min) - GATE_MARGIN;
@@ -837,7 +817,7 @@ pub fn budget_gates(
         .filter(|e| e.pre.is_finite())
         .map(|e| e.pre)
         .collect();
-    let pregate = if long_pre.len() >= FEW_POSITIVES {
+    let pregate = if long_pre.len() >= BUCKET_GATE_MIN {
         long_pre.iter().copied().fold(f32::INFINITY, f32::min) - PREGATE_MARGIN
     } else {
         f32::NEG_INFINITY
@@ -891,6 +871,7 @@ pub fn fit(
     dev_samples: &[Sample],
     targets: Targets,
     l2: f64,
+    sources: &str,
 ) -> Result<FitReport, String> {
     let lang = pack.lang();
     let names = Detector::feature_names();
@@ -902,13 +883,22 @@ pub fn fit(
     cal.push_str("gon-calibration 1\n");
     cal.push_str(&format!("lang {}\n", lang.code()));
     cal.push_str("features");
-    for f in names {
+    // The features after the base ones are 0 for a dense pack: its calibration leaves them out
+    let named = (Detector::base_features()..names.len())
+        .rev()
+        .find(|&j| {
+            tr.iter()
+                .filter_map(|(e, _, _)| e.as_ref())
+                .any(|e| e.x[j] != 0.0)
+        })
+        .map_or(Detector::base_features(), |j| j + 1);
+    for f in &names[..named] {
         cal.push(' ');
         cal.push_str(f);
     }
     cal.push('\n');
     cal.push_str(&format!(
-        "# written by `gib-bench fit --lang {}`: weights from the train split (l2 {l2}), anchors from the dev split, mode {:?} x{}{}\n",
+        "# written by `gib-bench fit --lang {}`: weights from {sources} (l2 {l2}), anchors from the dev split, mode {:?} x{}{}\n",
         lang.code(),
         targets.mode,
         targets.scale,
@@ -952,22 +942,15 @@ pub fn fit(
             "bucket gates: reject {more} more dev negatives without the word model"
         ));
     }
-    let train_pos: Vec<u32> = tr
-        .iter()
-        .filter_map(|(e, _, _)| e.as_ref())
-        .filter(|e| e.y)
-        .map(|e| e.chars)
-        .collect();
-    let groups = weight_groups(&train_pos);
     // Pass 1: weights per group of buckets, and every bucket's dev logits
     let mut dev: Vec<Dev> = Vec::new();
     for (b, &lo) in BUCKETS.iter().enumerate() {
         let in_b = |e: &Example| bucket_of(e.chars) == b;
-        let group = group_of(&groups, lo);
+        let group = group_of(lo);
         let train_g: Vec<&Example> = tr
             .iter()
             .filter_map(|(e, _, _)| e.as_ref())
-            .filter(|e| group_of(&groups, e.chars) == group)
+            .filter(|e| group_of(e.chars) == group)
             .collect();
         let w = if train_g.is_empty() {
             vec![0.0; names.len()]
@@ -1048,7 +1031,6 @@ pub fn fit(
                 dev_samples,
                 &dv,
                 &dev,
-                &groups,
                 targets,
                 &mut thresholds,
                 &mut lines,
@@ -1135,7 +1117,7 @@ pub fn fit(
             "bucket {lo} {}",
             hi.map_or("inf".into(), |h| h.to_string())
         ));
-        for v in &d.w {
+        for v in &d.w[..named] {
             cal.push_str(&format!(" {}", *v as f32));
         }
         cal.push_str(" |");
@@ -1185,33 +1167,15 @@ mod tests {
     fn a_bucket_with_few_positives_uses_those_of_its_weight_group() {
         let mut pos = vec![Vec::new(); BUCKETS.len()];
         let at = |lo: u32| BUCKETS.iter().position(|&b| b == lo).unwrap();
-        pos[at(30)] = vec![1.0; FEW_POSITIVES];
-        pos[at(50)] = vec![3.0; FEW_POSITIVES];
+        pos[at(30)] = vec![1.0; BUCKET_GATE_MIN];
+        pos[at(50)] = vec![3.0; BUCKET_GATE_MIN];
         pos[at(100)] = vec![13.0];
-        let t = threshold_positives(&pos, &[0; BUCKETS.len()], &WEIGHT_GROUPS);
+        let t = threshold_positives(&pos);
         assert_eq!(t[at(30)], pos[at(30)]);
         assert_eq!(t[at(50)], pos[at(50)]);
-        assert_eq!(t[at(100)].len(), FEW_POSITIVES + 1);
+        assert_eq!(t[at(100)].len(), BUCKET_GATE_MIN + 1);
         assert!(t[at(100)].contains(&3.0) && !t[at(100)].contains(&1.0));
         assert_eq!(t[at(200)], t[at(100)]);
-        // Enough positives in train and dev together
-        let mut train_pos = [0; BUCKETS.len()];
-        train_pos[at(100)] = FEW_POSITIVES - 1;
-        let t = threshold_positives(&pos, &train_pos, &WEIGHT_GROUPS);
-        assert_eq!(t[at(100)], pos[at(100)]);
-    }
-
-    #[test]
-    fn groups_with_few_train_positives_are_merged() {
-        let many = |chars: u32| vec![chars; FEW_POSITIVES];
-        let all = [many(5), many(12), many(25), many(150)].concat();
-        assert_eq!(weight_groups(&all), WEIGHT_GROUPS);
-        let korean = [many(5), many(12), many(25), vec![60, 300]].concat();
-        assert_eq!(weight_groups(&korean), [1, 10, 20]);
-        // 20-49 has too few and goes to 10-19; 50+ stays
-        let gap = [many(5), many(12), vec![25], many(150)].concat();
-        assert_eq!(weight_groups(&gap), [1, 10, 50]);
-        assert_eq!(weight_groups(&[]), [1]);
     }
 
     #[test]
