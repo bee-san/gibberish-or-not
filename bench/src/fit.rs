@@ -27,7 +27,8 @@ fn group_of(groups: &[u32], chars: u32) -> usize {
 
 /// [`WEIGHT_GROUPS`], but a group with fewer than [`FEW_POSITIVES`] train positives (their
 /// lengths in characters: `train_pos`) is part of the one before it. Korean has two of 50 or
-/// more characters, and the weights fitted on those rejected half of the long sentences.
+/// more characters; with the weights fitted on those, a pack rejected all of 462 news
+/// sentences of 50-99 characters at Low.
 fn weight_groups(train_pos: &[u32]) -> Vec<u32> {
     let mut groups = WEIGHT_GROUPS.to_vec();
     for g in (1..groups.len()).rev() {

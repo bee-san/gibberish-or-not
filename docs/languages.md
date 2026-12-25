@@ -239,8 +239,8 @@ by construction.
 A bucket with fewer than 40 train and dev positives (Turkish and Korean have one or none of
 100+ characters) gets its thresholds from the dev positives of its whole weight group, which
 has the same weights. A weight group (1-9, 10-19, 20-49, 50+ characters) with fewer than 40
-train positives is merged into the one before it: Korean has two of 50+ characters, and the
-weights fitted on two texts rejected half of the long sentences. The dev figures say little
+train positives is merged into the one before it: Korean has two of 50+ characters, and with the
+weights fitted on those a pack rejected all 462 news sentences of 50-99 characters at Low. The dev figures say little
 about such a bucket: check it on texts of your own.
 
 `fit --spend-rest` uses the whole budget. Without it, thresholds stop at the lowest dev
