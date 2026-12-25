@@ -102,11 +102,11 @@ in the counted texts or `fit.tsv`. The variant was not chosen again.
 
 ## Numbers
 
-Main at 5d3e59d (en, es, fr, de, it, pt, nl, pl, tr, ru, zh, ko), 2026-12-25. Refitting on top of the
-Chinese pack gave the same `calibration.txt`, on this host and on a GitHub runner, and the recall on
-dev is the same as before it. The test figures are from 5c118a1, before Chinese landed; the test split
-wasn't run again. `model.bin` and `fit.tsv` were built twice with different hash seeds, once from cached
-counts and once from the sources, with the same bytes.
+Main at 67d41f7 (en, es, fr, de, it, pt, nl, pl, tr, ru, zh, ko; tokens of up to 49 letters are split),
+2026-12-25. Refitting on top of the Chinese pack and of that change gave the same `calibration.txt`, on a
+GitHub runner, and the recall on dev is the same as before them. The test figures are from 5c118a1, before
+Chinese landed; the test split wasn't run again. `model.bin` and `fit.tsv` were built twice with different
+hash seeds, once from cached counts and once from the sources, with the same bytes.
 
 ### Gates
 
@@ -116,21 +116,23 @@ counts and once from the sources, with the same bytes.
 | 2. shared junk false positives, dev (70,882 negatives) | Low 60 → 62, Medium 163 → 173, High 410 → 442; `gib-bench gate` GATE_OK | at most +7 / +14 / +35 | pass |
 | 3. own junk FPR at Medium, dev (2,613 negatives) | 0.38% (Low 0.077%, High 1.22%) | ≤ 1% | pass |
 | 4. confusion, dev | of the 576 ja positives accepted at High, 573 reported as ja (99.5%) and 3 as zh; 1 of 620 zh positives reported as ja (0.16%), none of the other languages; no text of a shipped language is lost | ≥ 90%; ≤ 3%; ≥ -0.2 points | pass |
-| 5. latency, dev, four checks alternating with main on each of 20 runners | within the budget on 17 of 17 runners with other CPUs; on the EPYC 7763 5 of 12 checks passed (main: 11 of 12) | ≤ 3 µs, ≤ 30 µs | **fails on the EPYC 7763** |
+| 5. latency, dev, four checks alternating with main on each of 14 runners | 52 of 56 checks within the budget (main: 56 of 56); all 4 failures on one runner, an EPYC 9V74 at 3.0–3.1 µs (main there: 2.9–3.0 µs) | ≤ 3 µs, ≤ 30 µs | **fails on the slowest runners** |
 | 6. size | 408,062 bytes; the WASM module with 13 packs has 6,022 of the 6,100 KB allowed | ≤ 409,600 bytes | pass |
 
-Latency per CPU, main → with ja. A check measures up to three times and passes if one is within the
-budget; the ranges have every measurement:
+Gate 5 was let through by the lead: the shared code gets faster before the release (6.1.0). Latency per
+CPU, main → with ja. A check measures up to three times and passes if one is within the budget; the
+ranges have every measurement:
 
 | CPU | runners | p50 | p99 |
 |---|---:|---|---|
-| AMD EPYC 9V45 | 3 | 1.2–2.2 → 1.3–2.3 µs | 12.9–18.0 → 12.1–18.4 µs |
-| Xeon 6973P-C | 1 | 2.0 → 2.1 µs | 12.9–13.1 → 13.2–13.4 µs |
-| Xeon 6975P-C | 4 | 2.2 → 2.2–2.3 µs | 13.7–14.7 → 14.1–15.3 µs |
-| AMD EPYC 9V74 | 7 | 2.3–2.5 → 2.4–2.5 µs | 15.0–18.2 → 15.9–18.8 µs |
-| Xeon 8573C | 1 | 2.8 → 2.9 µs | 17.6–17.8 → 18.5–18.7 µs |
-| Xeon 8370C | 1 | 2.8 → 2.9–3.0 µs | 18.2–18.5 → 18.6–19.4 µs |
-| AMD EPYC 7763 | 3 | 2.8–3.3 → 2.9–3.2 µs | 18.5–25.9 → 18.0–23.2 µs |
+| AMD EPYC 9V45 | 2 | 1.2 → 1.2–1.3 µs | 10.7–11.5 → 10.9–14.6 µs |
+| Xeon 6975P-C | 1 | 2.2 → 2.3 µs | 14.0–14.5 → 14.5–14.6 µs |
+| AMD EPYC 9V74 | 6 | 2.3–3.0 → 2.4–3.1 µs | 15.3–20.2 → 15.6–21.0 µs |
+| Xeon 8573C | 3 | 2.7–2.9 → 2.8–3.0 µs | 16.7–19.5 → 17.2–19.8 µs |
+| AMD EPYC 7763 | 2 | 2.8–2.9 → 2.9–3.0 µs | 17.6–19.5 → 18.2–19.8 µs |
+
+An earlier run on 20 runners, on main at 5d3e59d, had three EPYC 7763: there 5 of 12 checks passed with ja
+(2.9–3.2 µs) and 11 of 12 on main (2.8–3.3 µs). All 68 checks on the other 17 runners passed.
 
 A faster Japanese pack would hardly help. Texts of other languages cost the same as before (their junk
 6 ns more on average). The median rises because the Japanese and Chinese texts, 7% of the split, now get
