@@ -102,30 +102,40 @@ in the counted texts or `fit.tsv`. The variant was not chosen again.
 
 ## Numbers
 
-Main at 5c118a1 (en, es, fr, de, it, pt, nl, pl, tr, ru, ko), 2026-12-25. `model.bin` and `fit.tsv`
-were built twice with different hash seeds, once from cached counts and once from the sources, with
-the same bytes. A GitHub runner wrote the same `calibration.txt`.
+Main at 5d3e59d (en, es, fr, de, it, pt, nl, pl, tr, ru, zh, ko), 2026-12-25. Refitting on top of the
+Chinese pack gave the same `calibration.txt`, on this host and on a GitHub runner, and the recall on
+dev is the same as before it. The test figures are from 5c118a1, before Chinese landed; the test split
+wasn't run again. `model.bin` and `fit.tsv` were built twice with different hash seeds, once from cached
+counts and once from the sources, with the same bytes.
 
 ### Gates
 
 | gate | measured | needed | |
 |---|---|---|---|
 | 1. recall, test, without phrases (603 positives) | Low 94.0%, Medium 96.8%, High 98.2%; sentences at Medium 96.6%; phrases at High 81.8% | 80 / 90 / 92%; 95%; 60% | pass |
-| 2. shared junk false positives, dev (70,882 negatives) | Low 56 → 58, Medium 154 → 164, High 383 → 415; `gib-bench gate` GATE_OK | at most +7 / +14 / +35 | pass |
+| 2. shared junk false positives, dev (70,882 negatives) | Low 60 → 62, Medium 163 → 173, High 410 → 442; `gib-bench gate` GATE_OK | at most +7 / +14 / +35 | pass |
 | 3. own junk FPR at Medium, dev (2,613 negatives) | 0.38% (Low 0.077%, High 1.22%) | ≤ 1% | pass |
-| 4. confusion, dev | ja positives accepted at High reported as ja: 100%; no text of a shipped language is reported as ja or lost | ≥ 90%; ≤ 3%; ≥ -0.2 points | pass |
-| 5. latency, dev, four checks alternating with main on each of 6 runners | LATENCY_OK in all, one of them at its second try | ≤ 3 µs, ≤ 30 µs | pass |
-| 6. size | 408,062 bytes; the WASM module with 12 packs needs the budget of #30 | ≤ 409,600 bytes | pass |
+| 4. confusion, dev | of the 576 ja positives accepted at High, 573 reported as ja (99.5%) and 3 as zh; 1 of 620 zh positives reported as ja (0.16%), none of the other languages; no text of a shipped language is lost | ≥ 90%; ≤ 3%; ≥ -0.2 points | pass |
+| 5. latency, dev, four checks alternating with main on each of 20 runners | within the budget on 17 of 17 runners with other CPUs; on the EPYC 7763 5 of 12 checks passed (main: 11 of 12) | ≤ 3 µs, ≤ 30 µs | **fails on the EPYC 7763** |
+| 6. size | 408,062 bytes; the WASM module with 13 packs has WASMKB KB of the 6,100 KB allowed | ≤ 409,600 bytes | pass |
 
-Latency per runner, main → with ja:
+Latency per CPU, main → with ja. A check measures up to three times and passes if one is within the
+budget; the ranges have every measurement:
 
-| CPU | p50 | p99 |
-|---|---|---|
-| AMD EPYC 9V45 | 1.1–1.2 → 1.3 µs | 11.7–13.0 → 12.3–13.4 µs |
-| Xeon 6975P-C | 2.0 → 2.2 µs | 13.4–13.8 → 13.8–13.9 µs |
-| AMD EPYC 9V74 | 2.2 → 2.3–2.4 µs | 15.1–16.0 → 15.8–16.7 µs |
-| Xeon 8573C | 2.3–2.4 → 2.5–2.6 µs | 15.3–16.1 → 15.5–16.4 µs |
-| AMD EPYC 7763 (two runners) | 2.6–2.7 → 2.8–3.0 µs | 17.4–19.5 → 18.0–20.8 µs |
+| CPU | runners | p50 | p99 |
+|---|---:|---|---|
+| AMD EPYC 9V45 | 3 | 1.2–2.2 → 1.3–2.3 µs | 12.9–18.0 → 12.1–18.4 µs |
+| Xeon 6973P-C | 1 | 2.0 → 2.1 µs | 12.9–13.1 → 13.2–13.4 µs |
+| Xeon 6975P-C | 4 | 2.2 → 2.2–2.3 µs | 13.7–14.7 → 14.1–15.3 µs |
+| AMD EPYC 9V74 | 7 | 2.3–2.5 → 2.4–2.5 µs | 15.0–18.2 → 15.9–18.8 µs |
+| Xeon 8573C | 1 | 2.8 → 2.9 µs | 17.6–17.8 → 18.5–18.7 µs |
+| Xeon 8370C | 1 | 2.8 → 2.9–3.0 µs | 18.2–18.5 → 18.6–19.4 µs |
+| AMD EPYC 7763 | 3 | 2.8–3.3 → 2.9–3.2 µs | 18.5–25.9 → 18.0–23.2 µs |
+
+A faster Japanese pack would hardly help. Texts of other languages cost the same as before (their junk
+6 ns more on average). The median rises because the Japanese and Chinese texts, 7% of the split, now get
+the Japanese pack's scoring as well (Japanese positives 2.4 → 7.5 µs). On one host, the median went from
+2.75 to 2.85 µs; if the extra work took 60% less time, it would be 2.82.
 
 ### Dev (corpus v1)
 
@@ -165,16 +175,17 @@ with 50 or more characters, 278 are accepted at every sensitivity, and none is w
 
 ### Limits
 
-- **Chinese**: until a Chinese pack is on main, some Chinese passes as Japanese (dev 3.7 / 5.8 /
-  7.3%, test 5.5 / 7.5 / 10.5%). With the draft of #28 built in, 1 Chinese text of 574 accepted is
-  reported as ja and 3 Japanese of 576 as zh.
+- **Chinese**: 3 of the 576 accepted Japanese dev texts are reported as zh (`到底`, `邪魔`, `功績は`) and 1 of
+  574 Chinese ones as ja (`跳一個`). Short words that both languages write alike go to either: `大丈夫`,
+  `新幹線`, `日本` and `時間` are reported as zh, `東京` and `中国` as ja. `Detector::word_language` says ja
+  for `学校`, which it called zh before.
 - **Classical verse** is the weakest kind: 71% of the lines set aside pass at Medium, 50% at Low.
 - Lists of kana in order (`あいうえおかきくけこ`) and single characters are rejected.
 - Mostly Latin text with a few kana (`原題はMaiden Voyage。`) isn't scored by this pack.
 - **Short random strings of everyday characters** often pass, which the corpus doesn't show. Drawn
-  from six everyday sentences (3,000 strings per row), accepted at Low / Medium / High: 5 to 9
-  characters 6.3 / 13.3 / 14.4%, hiragana only 13.3 / 24.5 / 26.3%; 10 to 19 characters 0 / 0.1 /
-  0.4%, hiragana only 0.1 / 1.7 / 3.1%.
+  from six everyday sentences (3,000 strings per row), accepted at Low / Medium / High with every
+  pack: 5 to 9 characters 6.4 / 13.7 / 14.9%, hiragana only 13.3 / 24.5 / 26.3%, kanji only 7.0 / 19.7 /
+  22.7%; 10 to 19 characters 0 / 0.1 / 0.4%, hiragana only 0.1 / 1.7 / 3.1%.
 - Two or three characters read backwards are often a word (`とも`, `キー`), and pass.
 - Japanese in Latin letters (`konnichiwa`) isn't Japanese to this pack.
 

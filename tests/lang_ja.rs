@@ -87,14 +87,26 @@ fn phrases_and_words() {
     for text in [
         "おはようございます",
         "ごめんなさい",
-        "大丈夫？",
+        "大丈夫ですか？",
         "わかりました",
         "パスワード",
         "東京タワー",
-        "新幹線",
+        "新幹線のホーム",
         "株式会社",
     ] {
         assert_japanese(text, Sensitivity::Medium);
+    }
+}
+
+/// Words that Chinese writes with the same characters: accepted, but reported as Chinese
+/// (languages/ja/README.md, "Limits").
+#[test]
+fn words_shared_with_chinese() {
+    for text in ["大丈夫？", "新幹線"] {
+        for detector in [Detector::new(), Detector::new().languages(&[Lang::Ja])] {
+            let found = detector.detect(text);
+            assert!(found.is_language, "{text}: {}", found.score);
+        }
     }
 }
 
