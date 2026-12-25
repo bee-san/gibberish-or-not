@@ -62,6 +62,16 @@ pub(crate) fn fnv1a(mut h: u64, bytes: &[u8]) -> u64 {
     h
 }
 
+/// FNV-1a of ASCII bytes lower-cased on the fly (no copy).
+#[inline]
+pub(crate) fn fnv1a_lower_ascii(mut h: u64, bytes: &[u8]) -> u64 {
+    for &b in bytes {
+        h ^= u64::from(b.to_ascii_lowercase());
+        h = h.wrapping_mul(FNV_PRIME);
+    }
+    h
+}
+
 /// SplitMix64's finaliser.
 #[inline]
 pub(crate) fn mix(mut z: u64) -> u64 {
