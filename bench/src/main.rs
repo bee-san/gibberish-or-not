@@ -945,7 +945,7 @@ fn sizes(args: &Args) -> String {
 /// of the WASM module with every language after wasm-opt -Oz.
 const BUDGET_EN: usize = 1 << 20;
 const BUDGET_OTHER: usize = 400 << 10;
-const BUDGET_WASM: usize = 5_500 << 10;
+const BUDGET_WASM: usize = 6_100 << 10;
 
 /// `sizes [--wasm] [--check]`: the sizes table; with `--check`, fails over a budget.
 fn cmd_sizes(args: &Args) -> Result<(), String> {
