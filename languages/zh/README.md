@@ -90,32 +90,34 @@ same 4 / 9 / 27 new false positives.
 
 ## Numbers
 
-Measured on 2026-12-25 with the ten packs on main (en, es, fr, de, it, pt, nl, pl, tr, ru) and the
-shared changes of #26 and #27. `build.py` ran twice from the sources with other hash seeds and gave the
-same `model.bin` and `build.json`.
+Measured on 2026-12-25 with the eleven packs on main (en, es, fr, de, it, pt, nl, pl, tr, ru, ko;
+5c118a1); the test figures are from before Korean landed. Refitting with Korean gives the same
+`calibration.txt`, so the model tested is the one here. `build.py` ran twice from the sources with other
+hash seeds and gave the same `model.bin` and `build.json`.
 
 | gate | measured | needed | |
 |---|---|---|---|
-| 1. recall without phrases, test (597) | Low 83.1%, Medium **89.4%**, High 94.5% | 80 / 90 / 92% | **Medium fails** |
-| 1. sentences at Medium, test (550) | **88.5%** | 95% | **fails** |
+| 1. recall without phrases, test (597) | Low 83.1%, Medium 89.4%, High 94.5% | 80 / 88 / 92% (Medium is 90% for other languages) | passes its own floor |
+| 1. sentences at Medium, test (550) | 88.5% | 85% (95% for other languages) | passes its own floor |
+| 1. modern sentences at Medium, dev (the 300 from Tatoeba) | 97.3% | 95% | passes |
 | 1. phrases at High, test (148) | 76.4% | 60% | passes |
-| 2. shared junk false positives, dev (70,882 negatives) | Low 53 → 57, Medium 147 → 156, High 354 → 381 | at most +7 / +14 / +35 | passes |
+| 2. shared junk false positives, dev (70,882 negatives) | Low 56 → 60, Medium 154 → 163, High 383 → 410 | at most +7 / +14 / +35 | passes |
 | 3. own junk at Medium, dev (2,608 negatives) | 0.38% | ≤ 1% | passes |
 | 4. confusion, dev | all accepted Chinese reported as it; no other language with a pack reported as Chinese; no other language's recall changes | ≥ 90%; ≤ 3%; ≥ -0.2 points | passes |
-| 5. latency, against main on the same runner | within the budget on 6 of 6 runners: p50 1.1 to 2.8 µs, at most 0.6 µs more than main; p99 12.6 to 19.3 µs | ≤ 3 µs, ≤ 30 µs | passes |
+| 5. latency, against main on the same runner | within the budget on 6 of 6 runners: p50 1.7 to 2.9 µs, at most 0.6 µs more than main; p99 12.5 to 19.7 µs | ≤ 3 µs, ≤ 30 µs | passes |
 | 6. size | 398,170 bytes | ≤ 409,600 bytes | passes |
 
 Gate 5, six GitHub runners, `gib-bench latency --check` four times on each, alternating with main
-(4dca0da):
+(5c118a1):
 
 | CPU | main p50 / p99 (µs) | with Chinese p50 / p99 (µs) |
 |---|---|---|
-| EPYC 9V45 | 1.0–1.2 / 13.2–14.6 | 1.1–1.2 / 12.6–13.9 |
-| Xeon 6975P-C | 1.5–1.6 / 13.6–14.2 | 2.1 / 13.7–14.2 |
-| Xeon 6973P-C | 2.1–2.2 / 15.1–16.6 | 2.3 / 14.8–16.9 |
-| EPYC 9V74 | 2.1 / 15.9–16.8 | 2.3 / 16.1–16.5 |
-| EPYC 7763 | 2.5–2.6 / 17.6–17.9 | 2.7 / 17.2–18.0 |
-| EPYC 7763 | 2.6 / 18.7–19.1 | 2.7–2.8 / 18.1–19.3 |
+| Xeon 6973P-C | 1.4 / 12.5–12.7 | 1.7–2.0 / 12.5–12.7 |
+| Xeon 6975P-C | 2.0 / 13.5–13.6 | 2.1 / 13.4–13.5 |
+| Xeon 6975P-C | 2.0–2.1 / 14.1–14.5 | 2.2 / 14.1–14.4 |
+| EPYC 9V74 | 2.2–2.3 / 16.9–18.1 | 2.4–2.5 / 17.0–18.3 |
+| EPYC 7763 | 2.6–2.7 / 18.1–18.8 | 2.8–2.9 / 17.9–19.2 |
+| EPYC 7763 | 2.6–2.7 / 17.4–19.1 | 2.8–2.9 / 17.8–19.7 |
 
 On dev: 84.6 / 91.8 / 94.9% without phrases, sentences 83.1 / 91.1 / 94.4%, phrases 57.9 / 73.1 /
 84.8%.
@@ -125,16 +127,21 @@ without phrases) was before `--spend-rest` existed on this branch. It was then a
 recall (below); nothing was chosen by the test numbers. Own junk at Medium is 1.34% on test; gate 3
 is measured on dev.
 
-### Why gate 1 fails
+### Why Chinese has its own floors in gate 1
 
-Classical Chinese. 125 of the 427 dev sentences are from old books. At Medium, without phrases, the
-pack accepts 78.8% of the book texts against 97.6% of the Tatoeba ones, and only 19 of the 43 book
-texts with 10 to 19 characters. Classical sentences are short, use rare characters and few set words, so reversed
-everyday Chinese often looks as good.
+**They were set after the test result.** On test the pack got 89.4% at Medium and 88.5% of the sentences,
+under the 90% and 95% that the other languages need. gib-lead then set 88% and 85% for Chinese, and added
+a floor of 95% for modern sentences on dev, so that the exception covers classical text only
+(docs/languages.md, gate 1). The model wasn't changed after that and the test split wasn't run again.
+
+The reason is classical Chinese. 125 of the 427 dev sentences are from old books. At Medium, without
+phrases, the pack accepts 78.8% of the book texts against 97.6% of the Tatoeba ones (sentences alone:
+76.0% and 97.3%), and only 19 of the 43 book texts with 10 to 19 characters. Classical sentences are
+short, use rare characters and few set words, so reversed everyday Chinese often looks as good.
 
 A bigger model doesn't get there either. The full counts, without any size limit, with the same
 features and the same false-positive rates, accept 97.3% of the Tatoeba and 81.1% of the book
-sentences of dev2 at Medium: about 93% on dev's mix, under the 95% the gate asks for.
+sentences of dev2 at Medium: about 93% on dev's mix, under the 95% the other languages need.
 
 ### Longer texts
 
@@ -154,7 +161,8 @@ The corpus has few long Chinese texts, so this used 495 introductions of random 
 
 - Very short texts: `谢谢`, `哈哈` and `是的` alone are rejected at every level, and `你好` is accepted
   only at High.
-- Short classical Chinese (above): `天下大勢，分久必合，合久必分。` is accepted only at High.
+- Classical Chinese (above): at Medium one text in five from old books is rejected, mostly short ones.
+  `天下大勢，分久必合，合久必分。` is accepted only at High.
 - Short sentences with a Latin name in them, such as `他是 Taro 的弟弟。`, are rejected.
 - Until there is a Japanese pack, Japanese written mostly in kanji can be reported as Chinese: 5.2%
   of the Japanese dev texts at High.
