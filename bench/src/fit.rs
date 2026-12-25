@@ -621,8 +621,8 @@ const REST_STEP: f64 = 0.05;
 ///    lowest, within the caps;
 /// 2. each goes half of the way that is left to the next junk text, which adds no false
 ///    positive on dev;
-/// 3. a bucket with too few negatives for the tail model takes the threshold of the bucket
-///    before it, if that is lower and lets no more junk in.
+/// 3. a bucket with too few negatives for the tail model, which the budget can't lower, takes
+///    the threshold of the bucket before it, if that is lower and lets no more junk in.
 fn spend_rest(
     thresholds: &[f64],
     buckets: &[(Vec<f64>, Vec<f64>)],
@@ -651,7 +651,7 @@ fn spend_rest(
         spent += more;
         t[b] -= REST_STEP;
     }
-    for b in (0..t.len()).filter(|&b| modelled(b)) {
+    for b in 0..t.len() {
         if let Some(&junk) = below(b, t[b]).checked_sub(1).map(|n| &buckets[b].1[n]) {
             t[b] = (t[b] + junk) / 2.0;
         }
@@ -1189,7 +1189,11 @@ mod tests {
         assert!(first.iter().all(|&t| t > 8.9));
         let t = spend_rest(&first, &buckets, 2.0, &[2.0, 2.0]);
         assert!(t[0] < 1.0, "{t:?}");
-        assert_eq!(t[1], t[0]);
+        // ... which gets half of the gap at least
+        assert!(t[1] <= (first[1] - 7.0) / 2.0 + 1e-9, "{t:?}");
+        let few = vec![buckets[0].clone(), (vec![9.0], vec![])];
+        let t = spend_rest(&first, &few, 2.0, &[2.0, 2.0]);
+        assert_eq!(t[1], t[0], "no junk at all: as the bucket before");
         assert!(buckets[0].1.iter().all(|&z| z < t[0]), "no junk accepted");
         // No budget left: half of the gap to the highest junk (-0.1)
         let none = spend_rest(&first, &buckets, 0.0, &[2.0, 2.0]);
