@@ -102,9 +102,10 @@ in the counted texts or `fit.tsv`. The variant was not chosen again.
 
 ## Numbers
 
-Main at 67d41f7 (en, es, fr, de, it, pt, nl, pl, tr, ru, zh, ko; tokens of up to 49 letters are split),
+Main at cf6b4b1 (en, es, fr, de, it, pt, nl, pl, tr, ru, zh, ko; tokens of up to 49 letters are split),
 2026-12-25. Refitting on top of the Chinese pack and of that change gave the same `calibration.txt`, on a
-GitHub runner, and the recall on dev is the same as before them. The test figures are from 5c118a1, before
+GitHub runner, and the recall on dev is the same as before them. Latency was measured one commit earlier,
+at 67d41f7, before new calibrations for eight other packs (#33). The test figures are from 5c118a1, before
 Chinese landed; the test split wasn't run again. `model.bin` and `fit.tsv` were built twice with different
 hash seeds, once from cached counts and once from the sources, with the same bytes.
 
@@ -113,7 +114,7 @@ hash seeds, once from cached counts and once from the sources, with the same byt
 | gate | measured | needed | |
 |---|---|---|---|
 | 1. recall, test, without phrases (603 positives) | Low 94.0%, Medium 96.8%, High 98.2%; sentences at Medium 96.6%; phrases at High 81.8% | 80 / 90 / 92%; 95%; 60% | pass |
-| 2. shared junk false positives, dev (70,882 negatives) | Low 60 → 62, Medium 163 → 173, High 410 → 442; `gib-bench gate` GATE_OK | at most +7 / +14 / +35 | pass |
+| 2. shared junk false positives, dev (70,882 negatives) | Low 61 → 63, Medium 163 → 173, High 410 → 442; `gib-bench gate` GATE_OK | at most +7 / +14 / +35 | pass |
 | 3. own junk FPR at Medium, dev (2,613 negatives) | 0.38% (Low 0.077%, High 1.22%) | ≤ 1% | pass |
 | 4. confusion, dev | of the 576 ja positives accepted at High, 573 reported as ja (99.5%) and 3 as zh; 1 of 620 zh positives reported as ja (0.16%), none of the other languages; no text of a shipped language is lost | ≥ 90%; ≤ 3%; ≥ -0.2 points | pass |
 | 5. latency, dev, four checks alternating with main on each of 14 runners | 52 of 56 checks within the budget (main: 56 of 56); all 4 failures on one runner, an EPYC 9V74 at 3.0–3.1 µs (main there: 2.9–3.0 µs) | ≤ 3 µs, ≤ 30 µs | **fails on the slowest runners** |
