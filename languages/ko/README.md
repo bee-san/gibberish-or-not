@@ -63,7 +63,7 @@ corpus's train samples were made from.
 
 What each part is worth, changing one thing at a time. *Dev* is the corpus's Korean dev split (683
 texts, all Tatoeba). *Wikipedia* is 897 sentences of Korean Wikipedia articles, none of them in the
-corpus, used only to measure. Recall at Low / Medium / High:
+corpus or trained on. Recall at Low / Medium / High:
 
 | | dev, all | dev, sentences | Wikipedia, sentences |
 |---|---|---|---|
@@ -74,8 +74,10 @@ corpus, used only to measure. Recall at Low / Medium / High:
 | 2^14 slots for 2-grams, 83,153 words | 92.4 / 95.2 / 97.1 | 97.0 / 98.7 / 99.3 | 89.1 / 91.0 / 98.3 |
 | 2^16 slots, 60,543 words | 93.3 / 95.6 / 96.9 | 95.7 / 98.0 / 99.3 | 89.2 / 89.9 / 98.2 |
 
-Some 400 fits were compared on dev, and the later ones on the Wikipedia sentences too, so both
-sets flatter the pack a little. Differences under a point are noise.
+Some 400 fits were compared on dev, so dev flatters the pack a little. The weights of the names and
+the books were chosen on the Wikipedia sentences too. Wikipedia is also a source of the test
+split, so the test figures for sentences aren't fully independent. Differences under a point are
+noise.
 
 ## Results
 
@@ -109,6 +111,9 @@ dev, 0.53 / 0.89 / 1.48% on test.
 
 Gate 4: 97.1% of the Korean dev texts are reported as Korean and one as another language. No other
 language's text is reported as Korean, and no other language's recall changed.
+
+Longer texts than dev has, 1,039 from news, Wikipedia and Global Voices, none trained on: 98.2 /
+98.8 / 99.4% at 50 to 99 characters (819), 99.5% at every level at 100 to 199 (216).
 
 ## Known limits
 
