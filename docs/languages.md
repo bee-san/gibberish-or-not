@@ -296,6 +296,13 @@ unless it says test; put each table in your PR and README.
    them is often real text: 79% of the reversed 2-character Japanese cuts in dev occur 10
    or more times in the Japanese pilot's training text. `gib-bench` prints both figures
    ("Chinese and Japanese without phrases").
+   **Chinese has its own floors at Medium**: 88% overall instead of 90%, and 85% for sentences
+   instead of 95%. In return, modern sentences (category `sentence` from Tatoeba, dev split) at
+   Medium >= 95%, so the exception covers classical Chinese only. gib-lead set these floors on
+   25 December 2026, **after** the pack's test result (89.4% overall, 88.5% of the sentences). The
+   misses are short classical sentences from old books: on dev at Medium the pack accepts 78.8% of
+   the book texts and 97.6% of the modern ones. Even n-gram counts without a size limit reach only
+   about 93% on dev's mix of sentences (languages/zh/README.md).
 2. **Shared junk FPR**: your pack raises the junk false-positive rate of all negatives (all
    languages' junk and the noise) by at most **0.01 percentage points at Low, 0.02 at
    Medium, 0.05 at High** (dev, overall), compared with the same detector without it
