@@ -1,0 +1,118 @@
+{
+ "inputs": [
+  [
+   "globalvoices-ru/GlobalVoices-v2018q4-mono-ru.txt.gz",
+   "18be22d36c0b700d091b26c19a973f7412873b5a70f6e9d90b388f6d161e17a5"
+  ],
+  [
+   "gutenberg/pg14741.txt",
+   "0bcbb6119e80a5c5b7e023e5863ec8b8989cbb6059fe5574523594dd92912f4a"
+  ],
+  [
+   "gutenberg/pg16527.txt",
+   "a0a1492d7b206d628095a71e9fce2e90f8e384ce4c21f846654480550ab60b53"
+  ],
+  [
+   "gutenberg/pg5316.txt",
+   "2cc3f7cd652dce2f7e08250e9b46957575f7d96c2463a78fbde3a486ebcecffc"
+  ],
+  [
+   "tatoeba-ru-20261219/rus_sentences_detailed.tsv.bz2",
+   "1965eea010b026a1e43664ca85624559a892fea726276242a02e0ddb902103cd"
+  ],
+  [
+   "wikinews-ru-20261201/pages.jsonl.gz",
+   "eeb5bbdfa96c36d50f32da324e49b7c9150188fb996bb96c1d5e4bc19c7deeaf"
+  ],
+  [
+   "wikisource-ru-20261201/pages.jsonl.gz",
+   "1ae0595cce24cd7ff9658d098d51eb5c96dc82c95b5aa20a997618bbfdf767d3"
+  ]
+ ],
+ "dumps": {
+  "wikisource-ru-20261201/pages.jsonl.gz": {
+   "url": "https://dumps.wikimedia.org/ruwikisource/20261201/ruwikisource-20261201-pages-articles.xml.bz2",
+   "bytes": 2093328175,
+   "sha256": "b002e8e55cad2d1dddcfe41447991f2578da93e37de82f20a432db9b4ffc3d82",
+   "pages": 176322
+  },
+  "wikinews-ru-20261201/pages.jsonl.gz": {
+   "url": "https://dumps.wikimedia.org/ruwikinews/20261201/ruwikinews-20261201-pages-articles.xml.bz2",
+   "bytes": 1129529374,
+   "sha256": "2807318f8c9e04f5dbce7d894f20dced353942236d5a7c40f9beabd35d8dda50",
+   "pages": 117601
+  }
+ },
+ "options": {
+  "alphabet": "folded",
+  "order": 3,
+  "discount": 0.75,
+  "w_tatoeba": 3.0,
+  "w_gv": 1.0,
+  "w_news": 2.0,
+  "w_books": 1.0,
+  "w_enc": 0.0,
+  "w_old": 0.1,
+  "ngram_old": 0.05,
+  "max_words": 0,
+  "max_old_words": 3000,
+  "min_count": 3,
+  "lambda": -2.0,
+  "max_word_chars": 16,
+  "seg_min_letters": 5
+ },
+ "counts": {
+  "books": {
+   "heldout_sentences_dropped": 956,
+   "letters": 282684694,
+   "other_language_words_dropped": 569676,
+   "texts": 1682046,
+   "tokens": 54396459
+  },
+  "enc": {
+   "heldout_sentences_dropped": 172,
+   "letters": 171815142,
+   "other_language_words_dropped": 410885,
+   "texts": 222124,
+   "tokens": 30280433
+  },
+  "gv": {
+   "heldout_sentences_dropped": 13,
+   "letters": 18250568,
+   "other_language_words_dropped": 33925,
+   "texts": 195473,
+   "tokens": 3078034
+  },
+  "news": {
+   "heldout_sentences_dropped": 42,
+   "letters": 161603025,
+   "other_language_words_dropped": 29426,
+   "texts": 797534,
+   "tokens": 26391059
+  },
+  "old": {
+   "heldout_sentences_dropped": 65,
+   "letters": 34697543,
+   "other_language_words_dropped": 615,
+   "texts": 147566,
+   "tokens": 6178568
+  },
+  "tatoeba": {
+   "heldout_sentences_dropped": 36,
+   "letters": 27843441,
+   "other_language_words_dropped": 200,
+   "texts": 1063334,
+   "tokens": 5900210
+  }
+ },
+ "word_candidates": 561451,
+ "words_kept": 85169,
+ "old_spelling_words": 3000,
+ "model_bytes": 404592,
+ "model_sha256": "e58bcb7d4527005225be273d43e8ef69d74e93dfd125bae9c4967db79cfaa9b4",
+ "params": {
+  "lambda": -2.0,
+  "max_word_chars": 16,
+  "seg_min_letters": 5
+ }
+}
