@@ -83,7 +83,7 @@ fn traditional_characters_read_as_simplified() {
         assert_eq!(score(simplified), score(traditional));
     }
     for word in ["学校", "學校"] {
-        assert_eq!(Detector::new().word_language(word), Some(Lang::Zh));
+        assert_eq!(chinese().word_language(word), Some(Lang::Zh));
     }
 }
 

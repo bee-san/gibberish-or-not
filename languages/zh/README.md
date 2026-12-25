@@ -169,8 +169,9 @@ The corpus has few long Chinese texts, so this used 495 introductions of random 
   made of the characters of the ten sentences in `tests/lang_zh.rs`, Medium accepts 8.6% with 2 to 4
   characters, 23.8% with 5 to 9, and under 0.1% with 10 to 30. Characters drawn from all of CJK Unified
   Ideographs, Extension A or Extension B are accepted at most 2 times in 5,000 at every level.
-- Until there is a Japanese pack, Japanese written mostly in kanji can be reported as Chinese: 5.2%
-  of the Japanese dev texts at High.
+- Short words that Chinese and Japanese write alike go to either language: `大丈夫`, `日本` and `時間`
+  are reported as Chinese, `東京` and `中国` as Japanese, and `Detector::word_language` says Japanese
+  for `学校`. Of the Japanese dev texts accepted at High, 3 of 576 are reported as Chinese.
 
 ## Rebuild
 

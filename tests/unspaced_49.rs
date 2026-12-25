@@ -6,8 +6,8 @@
 //! `MAX_TOKEN_CHARS = 48` a 49-letter token counted as unknown letters (no word coverage),
 //! while the 30-49 calibration bucket was fitted on text that is split into words, so
 //! unspaced 49-letter text was rejected in Spanish, Russian, Portuguese, Turkish, Polish
-//! and French (English, German, Italian and Dutch happened to pass). Chinese and Korean
-//! were added to the table when their packs landed; their text is unspaced by nature.
+//! and French (English, German, Italian and Dutch happened to pass). Chinese, Korean
+//! and Japanese were added to the table when their packs landed; their text is unspaced by nature.
 
 use gibberish_or_not::{Detector, Lang, Sensitivity};
 
@@ -90,6 +90,12 @@ const CASES: &[Case] = &[
         short: "那天早上那个男孩因为担心自己上学迟到所以连早饭都没吃连鞋带都来不及系好就匆匆忙忙地跑向了火车站去",
         exact: "那天早上那个男孩因为担心自己上学迟到所以连早饭都没吃连鞋带都来不及系好就匆匆忙忙地跑向了火车站去了",
         long: "那天早上那个男孩因为担心自己上学迟到所以连早饭都没吃连鞋带都来不及系好就匆匆忙忙地跑向了火车站去了吧",
+    },
+    Case {
+        lang: Lang::Ja,
+        short: "その朝男の子は学校に遅れるのではないかと心配して朝ごはんも食べずに靴ひもも結ばないまま駅へ走った",
+        exact: "その朝男の子は学校に遅れるのではないかと心配になり朝ごはんも食べずに靴ひもも結ばないまま駅へ走った",
+        long: "その朝男の子は学校に遅れるのではないかと心配になり朝ごはんも食べずに靴ひもも結ばないまま駅まで走った",
     },
     Case {
         lang: Lang::Ko,
