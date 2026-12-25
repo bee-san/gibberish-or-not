@@ -230,7 +230,7 @@ with room, the p50 sits at the budget. (On a GitHub runner in December 2026: 1.3
 |---|---:|---:|
 | `languages/en/model.bin` + `calibration.txt` | 956 KB | 1 MB |
 | WASM module with every default language, `cargo build --release` | 1,304 KB | |
-| after `wasm-opt -Oz` | 1,254 KB | 5.5 MB for all 13 |
+| after `wasm-opt -Oz` | 1,254 KB | 6.1 MB for all 13 |
 
 Dependencies: `phf` (the password list) and `once_cell` (`race`, no_std): 12 crates in
 `cargo tree -e normal` (the proc-macro's build-time crates included), against 195 for 5.0.7.
