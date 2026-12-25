@@ -46,11 +46,74 @@ pub(crate) struct Tok {
     pub lower: bool,
 }
 
+impl Tok {
+    const EMPTY: Tok = Tok {
+        start: 0,
+        end: 0,
+        letters: 0,
+        script: 0,
+        chunk: 0,
+        apostrophe: false,
+        lower: false,
+    };
+}
+
+/// Tokens of a text: the first [`INLINE_TOKS`] in the struct, the rest in a `Vec` (long
+/// texts only), so that a check of ordinary length doesn't allocate.
+pub(crate) struct Toks {
+    inline: [Tok; INLINE_TOKS],
+    len: usize,
+    spill: Vec<Tok>,
+}
+
+/// Tokens kept without allocating: enough for a text of a few hundred characters.
+const INLINE_TOKS: usize = 48;
+
+impl Toks {
+    fn new() -> Toks {
+        Toks {
+            inline: [Tok::EMPTY; INLINE_TOKS],
+            len: 0,
+            spill: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, t: Tok) {
+        if self.len < INLINE_TOKS {
+            self.inline[self.len] = t;
+        } else {
+            if self.spill.is_empty() {
+                self.spill.extend_from_slice(&self.inline);
+            }
+            self.spill.push(t);
+        }
+        self.len += 1;
+    }
+
+    #[inline]
+    fn as_slice(&self) -> &[Tok] {
+        if self.spill.is_empty() {
+            &self.inline[..self.len]
+        } else {
+            &self.spill
+        }
+    }
+}
+
+impl core::ops::Deref for Toks {
+    type Target = [Tok];
+    #[inline]
+    fn deref(&self) -> &[Tok] {
+        self.as_slice()
+    }
+}
+
 /// What the pass found.
 pub(crate) struct Analysis<'a> {
     /// The text looked at (at most [`MAX_BYTES`]).
     pub text: &'a str,
-    pub toks: Vec<Tok>,
+    pub toks: Toks,
     /// Characters, and those that aren't whitespace.
     pub chars: u32,
     pub nonspace: u32,
@@ -131,6 +194,12 @@ impl<'a> Analysis<'a> {
 
 /// See [`Analysis::main_scripts`].
 const CJK_WEIGHT: u32 = 3;
+
+/// ASCII whitespace, as `char::is_whitespace` has it.
+#[inline]
+fn is_ascii_space(b: u8) -> bool {
+    matches!(b, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
+}
 
 #[inline]
 fn is_combining_mark(c: char) -> bool {
@@ -385,7 +454,7 @@ pub(crate) fn analyze(text: &str) -> Analysis<'_> {
     };
     let mut a = Analysis {
         text,
-        toks: Vec::with_capacity(text.len() / 5 + 2),
+        toks: Toks::new(),
         chars: 0,
         nonspace: 0,
         letters: 0,
@@ -449,13 +518,52 @@ pub(crate) fn analyze(text: &str) -> Analysis<'_> {
             }
         }};
     }
-    for (i, d) in text.char_indices() {
+    // One pass over the bytes: ASCII (most text) is handled without decoding, and a
+    // non-ASCII byte decodes the character it starts
+    let bytes = text.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b < 0x80 {
+            if is_ascii_space(b) {
+                if start != usize::MAX {
+                    finish!(i);
+                    start = usize::MAX;
+                }
+                a.chars += 1;
+                i += 1;
+                continue;
+            }
+            if start == usize::MAX {
+                start = i;
+                chunk_chars = 0;
+                controls = 0;
+                sq = 0;
+                cu = 0;
+                cjk = false;
+            }
+            chunk_chars += 1;
+            match b {
+                b'[' => sq += 1,
+                b']' => sq -= 1,
+                b'{' => cu += 1,
+                b'}' => cu -= 1,
+                _ => {}
+            }
+            if (b < 0x20 || b == 0x7f) && !matches!(b, b'\t' | b'\n' | b'\r' | 0x0b | 0x0c) {
+                controls += 1;
+            }
+            i += 1;
+            continue;
+        }
+        let d = text[i..].chars().next().unwrap_or('\u{fffd}');
         if d.is_whitespace() {
             if start != usize::MAX {
                 finish!(i);
                 start = usize::MAX;
             }
             a.chars += 1;
+            i += d.len_utf8();
             continue;
         }
         if start == usize::MAX {
@@ -477,12 +585,10 @@ pub(crate) fn analyze(text: &str) -> Analysis<'_> {
         if d.is_control() && !matches!(d, '\t' | '\n' | '\r' | '\u{b}' | '\u{c}') {
             controls += 1;
         }
-        if !cjk
-            && !d.is_ascii()
-            && matches!(script::of(d), script::HAN | script::KANA | script::HANGUL)
-        {
+        if !cjk && matches!(script::of(d), script::HAN | script::KANA | script::HANGUL) {
             cjk = true;
         }
+        i += d.len_utf8();
     }
     if start != usize::MAX {
         finish!(text.len());
@@ -525,6 +631,10 @@ impl Default for Periodic {
 impl Periodic {
     #[inline]
     fn letter(&mut self, folded: char, tok: u16) {
+        // No period matches any more: nothing later can make one match again
+        if self.ok == 0 {
+            return;
+        }
         let n = self.n;
         if n == PERIOD_LETTERS {
             return;
@@ -644,6 +754,10 @@ fn tokenize_chunk(
     periodic: &mut Periodic,
 ) {
     let s = &text[start..end];
+    if !cjk_chunk && s.is_ascii() {
+        tokenize_ascii(s, start, chunk, a, variety, periodic);
+        return;
+    }
     // Inside a chunk of Han, kana or Hangul (a whole sentence: `is_neutral`), a run of ASCII
     // that is an identifier glued to the text is skipped, like a whole identifier chunk:
     // letters with digits (`密码hunter2`, a UUID next to Hangul), flags
@@ -764,6 +878,86 @@ fn tokenize_chunk(
         } else if !c.is_control() {
             a.symbols += 1;
         }
+    }
+    close(
+        &mut cur,
+        last_letter_end,
+        last_char,
+        chunk,
+        a,
+        &mut words_here,
+    );
+    if words_here > 0 {
+        a.word_chunks += 1;
+    }
+}
+
+/// [`tokenize_chunk`] for a chunk of ASCII that isn't CJK: the same rules, one byte at a
+/// time (no character decoding, no combining marks, the script always Latin).
+fn tokenize_ascii(
+    s: &str,
+    start: usize,
+    chunk: u16,
+    a: &mut Analysis<'_>,
+    variety: &mut Variety,
+    periodic: &mut Periodic,
+) {
+    let bytes = s.as_bytes();
+    let mut cur: Option<(usize, u16, u8, CaseState, bool)> = None;
+    let mut last_letter_end = start;
+    let mut last_char: char = ' ';
+    let mut words_here = 0u32;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        let at = start + i;
+        if b.is_ascii_alphabetic() {
+            let c = b as char;
+            let entry =
+                cur.get_or_insert_with(|| (at, 0, script::LATIN, CaseState::default(), false));
+            entry.1 = entry.1.saturating_add(1);
+            entry.3.letter(c);
+            a.script_letters[script::index(script::LATIN)] += 1;
+            let folded = b.to_ascii_lowercase() as char;
+            a.cased_letters += 1;
+            variety.add(c, folded);
+            periodic.letter(folded, a.toks.len().min(u16::MAX as usize) as u16);
+            last_letter_end = at + 1;
+            last_char = c;
+            i += 1;
+            continue;
+        }
+        if b == b'\'' && cur.is_some() && i + 1 < bytes.len() && bytes[i + 1].is_ascii_alphabetic()
+        {
+            if let Some(entry) = cur.as_mut() {
+                entry.4 = true;
+                // `O'Neill`, `M'Coy`: a capital may follow the apostrophe
+                entry.3.prev_upper = false;
+            }
+            i += 1;
+            continue;
+        }
+        close(
+            &mut cur,
+            last_letter_end,
+            last_char,
+            chunk,
+            a,
+            &mut words_here,
+        );
+        if b.is_ascii_digit() {
+            i += 1;
+            continue;
+        }
+        let c = b as char;
+        if is_writing_punct(c) {
+            a.punct += 1;
+        } else if is_decoder_symbol(c) {
+            a.decoder_symbols += 1;
+        } else if !c.is_control() {
+            a.symbols += 1;
+        }
+        i += 1;
     }
     close(
         &mut cur,

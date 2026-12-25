@@ -426,6 +426,12 @@ pub struct Pack {
     /// Symbol of each char below U+0250 and in U+0400..U+0530 (Cyrillic), `NONE` if not in
     /// the alphabet; the rest of the alphabet, sorted by char, for a binary search.
     low: Box<[u16]>,
+    /// The first 256 entries of `low` again, as a fixed array: indexing it with a byte
+    /// needs no bounds check, and most letters are ASCII.
+    ascii: [u16; 256],
+    /// Whether `case_overrides` maps an ASCII character (Turkish `I` -> `ı`), so that
+    /// ASCII words can't be lower-cased byte by byte.
+    pub(crate) ascii_case_overrides: bool,
     cyrillic: Box<[u16]>,
     rest: Vec<(u32, u16)>,
     pub(crate) ngrams: Ngrams,
@@ -791,9 +797,11 @@ impl Pack {
             suffixes,
             scripts,
             bytes: Bytes::Static(&[]),
+            ascii_case_overrides: case_overrides.iter().any(|&(from, _)| from.is_ascii()),
             case_overrides,
             fold,
             low: Box::new([]),
+            ascii: [NONE; 256],
             cyrillic: Box::new([]),
             rest: Vec::new(),
             ngrams,
@@ -809,6 +817,7 @@ impl Pack {
         pack.rest = entries;
         // Fast tables for the blocks most packs use
         pack.low = (0u32..0x250).map(|u| pack.slow_symbol(u)).collect();
+        pack.ascii.copy_from_slice(&pack.low[..256]);
         pack.cyrillic = (0x400u32..0x530).map(|u| pack.slow_symbol(u)).collect();
         pack.bytes = bytes;
         // The rank offset is resolved once here: every text's rank needs it, and
@@ -939,14 +948,23 @@ impl Pack {
     /// The alphabet symbol of an ASCII byte, or [`NONE`].
     #[inline]
     pub(crate) fn symbol_ascii(&self, b: u8) -> u16 {
-        self.low[b as usize]
+        self.ascii[b as usize]
     }
 
     /// The alphabet symbol of `c`, if it is in the pack's alphabet.
     #[inline]
     pub(crate) fn symbol(&self, c: char) -> Option<u16> {
+        let s = self.symbol_raw(c);
+        (s != NONE).then_some(s)
+    }
+
+    /// The alphabet symbol of `c`, or [`NONE`].
+    #[inline]
+    pub(crate) fn symbol_raw(&self, c: char) -> u16 {
         let u = c as u32;
-        let s = if u < 0x250 {
+        if u < 0x80 {
+            self.ascii[u as usize]
+        } else if u < 0x250 {
             self.low[u as usize]
         } else if (0x400..0x530).contains(&u) {
             self.cyrillic[(u - 0x400) as usize]
@@ -954,8 +972,7 @@ impl Pack {
             NONE
         } else {
             self.slow_symbol(u)
-        };
-        (s != NONE).then_some(s)
+        }
     }
 
     /// Dense table `k` (1..=order) of quantised log10 P, for loops over many entries;
