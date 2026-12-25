@@ -368,7 +368,7 @@ const MODEL_MAGIC: &[u8; 4] = b"GONM";
 /// The most lower-case overrides a pack may have (Turkish needs 2).
 const MAX_CASE_OVERRIDES: usize = 16;
 const PACK_MAGIC: &[u8; 4] = b"GONP";
-const NONE: u16 = u16::MAX;
+pub(crate) const NONE: u16 = u16::MAX;
 
 /// N-gram tables over the alphabet (dense) or over hashed code points (hashed).
 #[derive(Clone, Debug)]
@@ -494,6 +494,12 @@ impl Pack {
 
     pub(crate) fn scripts(&self) -> u8 {
         self.scripts
+    }
+
+    /// The pack's model bytes (the n-gram tables and the word table are offsets into it).
+    #[inline]
+    pub(crate) fn data(&self) -> &[u8] {
+        self.bytes.get()
     }
 
     /// A pack with this calibration instead of its own (for `gib-bench fit`).
@@ -718,6 +724,14 @@ impl Pack {
         pack.low = (0u32..0x250).map(|u| pack.slow_symbol(u)).collect();
         pack.cyrillic = (0x400u32..0x530).map(|u| pack.slow_symbol(u)).collect();
         pack.bytes = bytes;
+        // The rank offset is resolved once here: every text's rank needs it, and
+        // log10 of the alphabet size is a series
+        if !pack.rank_offset.is_finite() {
+            pack.rank_offset = match &pack.ngrams {
+                Ngrams::Dense { alpha, .. } => crate::model::log10_int(u32::from(*alpha)),
+                Ngrams::Hashed { .. } => 0.0,
+            };
+        }
         pack.pre_center = pack.expected_pre_rank();
         pack.word_filter = pack.build_word_filter();
         Ok(pack)
@@ -795,7 +809,7 @@ impl Pack {
         } else {
             row(1, 0)
         };
-        expected as f32 + crate::model::rank_offset(self)
+        expected as f32 + self.rank_offset
     }
 
     /// The character after this pack's lower-casing (its overrides, then Unicode's).
@@ -808,10 +822,7 @@ impl Pack {
                 }
             }
         }
-        if c.is_ascii() {
-            return c.to_ascii_lowercase();
-        }
-        c.to_lowercase().next().unwrap_or(c)
+        crate::lang::lower_char(c)
     }
 
     fn slow_symbol(&self, u: u32) -> u16 {
@@ -829,6 +840,12 @@ impl Pack {
             return s;
         }
         find(self.lower(c))
+    }
+
+    /// The alphabet symbol of an ASCII byte, or [`NONE`].
+    #[inline]
+    pub(crate) fn symbol_ascii(&self, b: u8) -> u16 {
+        self.low[b as usize]
     }
 
     /// The alphabet symbol of `c`, if it is in the pack's alphabet.

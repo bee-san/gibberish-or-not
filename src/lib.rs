@@ -292,16 +292,22 @@ impl Detector {
         stop: f32,
         in_group: impl Fn(&Pack) -> bool,
     ) -> Option<(f32, f32, Lang)> {
-        let mut packs: Vec<(&Pack, f32)> = self
-            .packs
-            .iter()
-            .filter(|p| in_group(p))
-            .map(|p| (&**p, f32::INFINITY))
-            .collect();
-        if long
-            && (packs.len() > PRE_MIN
-                || packs.iter().any(|(p, _)| p.calibration.pregate.is_finite()))
-        {
+        // The group's packs, and whether the pre-rank pass applies (a long text with more
+        // than PRE_MIN packs, or one with a pre-gate)
+        let mut n_group = 0usize;
+        let mut any_pregate = false;
+        for p in self.packs.iter().filter(|p| in_group(p)) {
+            n_group += 1;
+            any_pregate |= p.calibration.pregate.is_finite();
+        }
+        let mut candidates: Vec<(&Pack, model::NgramPass, f32)> = Vec::with_capacity(n_group);
+        if long && (n_group > PRE_MIN || any_pregate) {
+            let mut packs: Vec<(&Pack, f32)> = self
+                .packs
+                .iter()
+                .filter(|p| in_group(p))
+                .map(|p| (&**p, f32::INFINITY))
+                .collect();
             let lead = model::Lead::new(a);
             for (p, r) in &mut packs {
                 // Hashed models have no pre-rank: they are kept (sorted first)
@@ -325,18 +331,25 @@ impl Detector {
                     dense <= PRE_MIN || (dense <= PRE_MAX && r >= best - PRE_WINDOW)
                 });
             }
+            // The full n-gram pass ranks them. Of a long text, only the best TOP_K (or
+            // TOP_K_SHORT) within RANK_WINDOW of the best are looked at; texts under
+            // ALL_PACKS_BELOW_LETTERS get all (their ranks are noisy, and they are cheap).
+            for (p, _) in packs {
+                let ng = model::ngram_pass(p, a);
+                if let Some(ng) = ng {
+                    let rank = ng.rank(p);
+                    candidates.push((p, ng, rank));
+                }
+            }
+        } else {
+            for p in self.packs.iter().filter(|p| in_group(p)) {
+                let ng = model::ngram_pass(p, a);
+                if let Some(ng) = ng {
+                    let rank = ng.rank(p);
+                    candidates.push((&**p, ng, rank));
+                }
+            }
         }
-        // The full n-gram pass ranks them. Of a long text, only the best TOP_K (or TOP_K_SHORT)
-        // within RANK_WINDOW of the best are looked at; texts under ALL_PACKS_BELOW_LETTERS
-        // get all (their ranks are noisy, and they are cheap).
-        let mut candidates: Vec<(&Pack, model::NgramPass, f32)> = packs
-            .iter()
-            .filter_map(|&(p, _)| {
-                let ng = model::ngram_pass(p, a)?;
-                let rank = ng.rank(p);
-                Some((p, ng, rank))
-            })
-            .collect();
         candidates.sort_by(|x, y| y.2.total_cmp(&x.2));
         if long && candidates.len() > 1 {
             candidates.truncate(if a.letters < SHORT_LETTERS {
@@ -398,7 +411,8 @@ impl Detector {
                 } else {
                     f32::INFINITY
                 };
-                let (x, chars) = model::features_from(pack, &a, &ng, true);
+                let mut x = [0f32; pack::N_FEATURES];
+                let chars = model::features_from(pack, &a, &ng, true, &mut x);
                 out.push((pack.lang(), x.to_vec(), chars, rank, pre));
             }
         }
