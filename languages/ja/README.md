@@ -171,6 +171,10 @@ with 50 or more characters, 278 are accepted at every sensitivity, and none is w
 - **Classical verse** is the weakest kind: 71% of the lines set aside pass at Medium, 50% at Low.
 - Lists of kana in order (`あいうえおかきくけこ`) and single characters are rejected.
 - Mostly Latin text with a few kana (`原題はMaiden Voyage。`) isn't scored by this pack.
+- **Short random strings of everyday characters** often pass, which the corpus doesn't show. Drawn
+  from six everyday sentences (3,000 strings per row), accepted at Low / Medium / High: 5 to 9
+  characters 6.3 / 13.3 / 14.4%, hiragana only 13.3 / 24.5 / 26.3%; 10 to 19 characters 0 / 0.1 /
+  0.4%, hiragana only 0.1 / 1.7 / 3.1%.
 - Two or three characters read backwards are often a word (`とも`, `キー`), and pass.
 - Japanese in Latin letters (`konnichiwa`) isn't Japanese to this pack.
 
