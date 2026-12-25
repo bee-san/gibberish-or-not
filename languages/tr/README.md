@@ -188,8 +188,8 @@ The gate 2 row below is lower because the detector as a whole rejects some junk 
   (`Haşhaş (Papaver somniferum), gelincikgiller familyasından …`). They are most of the 7% of
   Wikipedia sentences above that fail. Without spaces, 83.7% of the same sentences are accepted at
   Medium.
-- Space-less text of exactly 49 letters is rejected at every sensitivity: the library doesn't split
-  tokens of more than 48 letters into words, and up to 49 characters the classifier needs the words.
+- Space-less text of more than 49 letters isn't split into words (a limit of the library), so an
+  unusual one can be rejected.
 - The reported language of a short text can be wrong: `su` is reported as Spanish.
 
 ## Rebuild

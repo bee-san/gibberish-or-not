@@ -20,8 +20,9 @@ use crate::pack::{fnv1a, mix, Ngrams, Pack, FNV_OFFSET, NONE, N_FEATURES};
 use crate::text::Analysis;
 
 /// Longest token (in characters) that is looked up or segmented; longer ones count as
-/// unknown letters.
-const MAX_TOKEN_CHARS: usize = 48;
+/// unknown letters. 49 is the top of the 30-49 calibration bucket, where the classifier
+/// expects the word evidence of a split token.
+const MAX_TOKEN_CHARS: usize = 49;
 /// At most this many letters per text are segmented (the rest count as unknown): it
 /// bounds the time per check.
 const SEGMENT_BUDGET: u32 = 64;
@@ -36,8 +37,9 @@ const SEGMENT_MIN_NGRAM: f32 = -1.45;
 const REFERENCE_RANK_OFFSET: f32 = 1.414_973_3;
 
 /// A run of Han or kana (no spaces between words) longer than this many characters is
-/// looked up and segmented in windows of this many characters.
-const CJK_WINDOW_CHARS: usize = MAX_TOKEN_CHARS;
+/// looked up and segmented in windows of this many characters. Stays at 48: the Han and
+/// kana packs were fitted with windows this long, and a window may cut a word.
+const CJK_WINDOW_CHARS: usize = 48;
 /// Han and kana characters segmented per text (their own budget: a run of them is a whole
 /// sentence, and their words are short, so a lookup per character and word length costs
 /// about what `SEGMENT_BUDGET` letters of an alphabetic script do). The characters after it

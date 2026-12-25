@@ -172,12 +172,9 @@ Latin letters costs the same as without the pack.
 
 ### Limits
 
-- **Exactly 49 letters without a space are rejected**, whatever they say: 0 of 300 such Tatoeba
-  sentences are accepted, and 300 of 300 at every other length from 44 to 54. The library doesn't
-  split tokens over 48 characters into words (`MAX_TOKEN_CHARS` in `src/model.rs`), but the
-  calibration bucket they fall in ends at 49 and expects the words. The Spanish pack rejects an
-  unspaced sentence of 49 letters for the same reason. That is shared code, so it isn't changed
-  here.
+- **Tokens over 49 letters without a space aren't split into words** (`MAX_TOKEN_CHARS` in
+  `src/model.rs`), so they rest on their n-grams. 49 letters and shorter are split and scored
+  like spaced text, so an unspaced sentence of 49 letters is accepted.
 - Other Cyrillic languages have no pack, and part of their text passes as Russian: of 500 Tatoeba
   sentences each, at Low / Medium / High, Ukrainian 26 / 46 / 53%, Bulgarian 29 / 53 / 57%,
   Macedonian 24 / 44 / 52%, Serbian 24 / 42 / 50%, Belarusian 8 / 20 / 24%.
