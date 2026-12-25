@@ -7,7 +7,9 @@
   in every language; before, it counted as unknown letters and was rejected in Spanish,
   Russian, Portuguese, Turkish, Polish and French. Han and kana windows stay at 48.
   The calibrations of the packs whose 49-letter features changed (de, en, es, fr, it, nl,
-  pt, tr) were refit on the train and dev splits; their gate metrics are unchanged.
+  pt, tr) were refit on the train and dev splits; `bench/expected/v1/{en,it,pt}.tsv` were
+  rewritten for the refit (en Low 20-49, it Medium 20-49, pt Low 10-19 and 20-49 lost two
+  to three texts each; overall recall rose for en and pt).
 - Chinese, Japanese and Korean text: a Han, kana or Hangul character counts 3 times when
   the text's scripts are chosen (Japanese with Latin terms gets Japanese candidates);
   Han and kana tokens in spaced text get the unspaced rules; flags, hex, URLs and emails
