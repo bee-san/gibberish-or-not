@@ -6,6 +6,8 @@
   top of the 30-49 calibration bucket), so unspaced text of exactly 49 letters is accepted
   in every language; before, it counted as unknown letters and was rejected in Spanish,
   Russian, Portuguese, Turkish, Polish and French. Han and kana windows stay at 48.
+  The calibrations of the packs whose 49-letter features changed (de, en, es, fr, it, nl,
+  pt, tr) were refit on the train and dev splits; their gate metrics are unchanged.
 - Chinese, Japanese and Korean text: a Han, kana or Hangul character counts 3 times when
   the text's scripts are chosen (Japanese with Latin terms gets Japanese candidates);
   Han and kana tokens in spaced text get the unspaced rules; flags, hex, URLs and emails
