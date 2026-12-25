@@ -134,7 +134,8 @@ const CJK_WEIGHT: u32 = 3;
 
 #[inline]
 fn is_combining_mark(c: char) -> bool {
-    matches!(c as u32, 0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE20..=0xFE2F)
+    !c.is_ascii()
+        && matches!(c as u32, 0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE20..=0xFE2F)
 }
 
 #[inline]
@@ -145,24 +146,29 @@ fn is_apostrophe(c: char) -> bool {
 /// Writing punctuation: what separates and quotes words in prose, in any of the scripts.
 #[inline]
 fn is_writing_punct(c: char) -> bool {
+    if c.is_ascii() {
+        return matches!(
+            c,
+            '.' | ','
+                | '!'
+                | '?'
+                | ';'
+                | ':'
+                | '\''
+                | '"'
+                | '-'
+                | '('
+                | ')'
+                | '/'
+                | '&'
+                | '_'
+                | '#'
+                | '@'
+        );
+    }
     matches!(
         c,
-        '.' | ','
-            | '!'
-            | '?'
-            | ';'
-            | ':'
-            | '\''
-            | '"'
-            | '-'
-            | '('
-            | ')'
-            | '/'
-            | '&'
-            | '_'
-            | '#'
-            | '@'
-            | '\u{2010}'..='\u{2027}' // dashes, quotes, bullets, ellipsis
+        '\u{2010}'..='\u{2027}' // dashes, quotes, bullets, ellipsis
             | '\u{2039}' | '\u{203A}' // ‹ ›
             | '«' | '»' | '¿' | '¡' | '·' | '§'
             | '\u{3001}'..='\u{3003}' // 、。〃
@@ -177,31 +183,40 @@ fn is_writing_punct(c: char) -> bool {
 
 #[inline]
 fn is_decoder_symbol(c: char) -> bool {
-    matches!(
-        c,
-        '\\' | '^' | '[' | ']' | '{' | '}' | '|' | '~' | '=' | '<' | '>' | '%' | '*' | '+' | '`'
-    )
+    if c.is_ascii() {
+        return matches!(
+            c,
+            '\\' | '^'
+                | '['
+                | ']'
+                | '{'
+                | '}'
+                | '|'
+                | '~'
+                | '='
+                | '<'
+                | '>'
+                | '%'
+                | '*'
+                | '+'
+                | '`'
+        );
+    }
+    false
 }
 
 /// Edge characters stripped from a chunk before asking whether it is an identifier.
 #[inline]
 fn is_edge(c: char) -> bool {
+    if c.is_ascii() {
+        return matches!(
+            c,
+            '"' | '\'' | '(' | ')' | '[' | ']' | '<' | '>' | ',' | '.' | ';' | ':' | '!' | '?'
+        );
+    }
     matches!(
         c,
-        '"' | '\''
-            | '('
-            | ')'
-            | '['
-            | ']'
-            | '<'
-            | '>'
-            | ','
-            | '.'
-            | ';'
-            | ':'
-            | '!'
-            | '?'
-            | '\u{2018}'
+        '\u{2018}'
             ..='\u{201F}'
                 | '«'
                 | '»'
@@ -220,35 +235,48 @@ fn is_edge(c: char) -> bool {
 /// * URLs (`://` or a leading `www.`), email addresses, `@mentions` and `#hashtags`;
 /// * CTF flags, `prefix{...}`;
 /// * eight or more hex letters (`deadbeefcafe`).
-pub(crate) fn is_neutral(s: &str) -> bool {
+///
+/// `cjk`: the chunk has a Han, kana or Hangul character (the caller knows it already).
+pub(crate) fn is_neutral(s: &str, cjk: bool) -> bool {
     let b = s.as_bytes();
     if b.is_empty() {
         return false;
     }
+    // One pass over the bytes for every shape that doesn't depend on the script
+    let (mut digit, mut hex) = (false, true);
+    let (mut at, mut open, mut scheme) = (usize::MAX, usize::MAX, false);
+    for (i, &c) in b.iter().enumerate() {
+        digit |= c.is_ascii_digit();
+        hex &= c.is_ascii_hexdigit();
+        if c == b'@' && at == usize::MAX {
+            at = i;
+        }
+        if c == b'{' && open == usize::MAX {
+            open = i;
+        }
+        if c == b':' && b.len() >= i + 3 && b[i + 1] == b'/' && b[i + 2] == b'/' {
+            scheme = true;
+        }
+    }
     // Scripts without spaces between words (Han, kana) and Hangul: a chunk is a whole
     // sentence or phrase, so a number in it (`他工作了6年`, `5년`) doesn't make it an
     // identifier; the number itself is skipped as neutral when the chunk is tokenized
-    let cjk = !s.is_ascii()
-        && s.chars()
-            .any(|c| matches!(script::of(c), script::HAN | script::KANA | script::HANGUL));
-    if !cjk && b.iter().any(u8::is_ascii_digit) {
+    if !cjk && digit {
         return true;
     }
-    if !cjk && !s.is_ascii() && s.chars().any(|c| c.is_numeric()) {
+    if !cjk && !s.is_ascii() && s.chars().any(maybe_numeric) {
         return true;
     }
-    if s.contains("://") || (b.len() > 4 && b[..4].eq_ignore_ascii_case(b"www.")) {
+    if scheme || (b.len() > 4 && b[..4].eq_ignore_ascii_case(b"www.")) {
         return true;
     }
     if (b[0] == b'@' || b[0] == b'#') && b.len() > 1 {
         return true;
     }
-    if let Some(at) = s.find('@') {
-        if at > 0 && s[at + 1..].contains('.') {
-            return true;
-        }
+    if at != usize::MAX && at > 0 && s[at + 1..].contains('.') {
+        return true;
     }
-    if let Some(open) = s.find('{') {
+    if open != usize::MAX {
         let prefix = &b[..open];
         if (1..=25).contains(&open)
             && b[b.len() - 1] == b'}'
@@ -260,7 +288,19 @@ pub(crate) fn is_neutral(s: &str) -> bool {
             return true;
         }
     }
-    b.len() >= 8 && b.iter().all(u8::is_ascii_hexdigit)
+    b.len() >= 8 && hex
+}
+
+/// Whether `c` is a numeric character, for the identifier test: Latin-1 letters, Latin
+/// Extended, Greek and Cyrillic (U+00C0..U+052F) have none, and no ASCII digit is left
+/// by the time this is asked, so only the rest needs the Unicode lookup.
+#[inline]
+fn maybe_numeric(c: char) -> bool {
+    let u = c as u32;
+    if u < 0x80 || (0xC0..=0x52F).contains(&u) {
+        return false;
+    }
+    c.is_numeric()
 }
 
 /// Case tracking for one token.
@@ -281,8 +321,7 @@ struct CaseState {
 impl CaseState {
     #[inline]
     fn letter(&mut self, c: char) {
-        let up = c.is_uppercase();
-        let low = c.is_lowercase();
+        let (up, low) = crate::lang::case_of(c);
         if !up && !low {
             return;
         }
@@ -371,62 +410,89 @@ pub(crate) fn analyze(text: &str) -> Analysis<'_> {
         script_letters: [0; script::COUNT],
     };
     let mut variety = Variety::default();
+    let mut periodic = Periodic::default();
     let (mut content_chunks, mut content_sum) = (0u32, 0u32);
     let (mut square, mut curly) = (0i32, 0i32);
-    let bytes = text.as_bytes();
-    let mut pos = 0usize;
-    while pos < bytes.len() {
-        // Skip whitespace, counting characters and control characters
-        let c = next_char(text, pos);
-        if c.is_whitespace() {
+    // One pass: a chunk is a run of non-whitespace characters. Its characters, brackets,
+    // control characters and whether it has Han, kana or Hangul are counted as it goes by.
+    let mut start = usize::MAX;
+    let (mut chunk_chars, mut controls) = (0u32, 0u32);
+    let (mut sq, mut cu) = (0i32, 0i32);
+    let mut cjk = false;
+    macro_rules! finish {
+        ($end:expr) => {{
+            a.chars += chunk_chars;
+            a.nonspace += chunk_chars;
+            square += sq;
+            curly += cu;
+            a.controls += controls;
+            let chunk_index = a.chunks.min(u16::MAX as u32) as u16;
+            a.chunks += 1;
+            let chunk = &text[start..$end];
+            let core = chunk.trim_matches(is_edge);
+            let neutral = is_neutral(core, cjk);
+            if neutral {
+                a.neutral_chunks += 1;
+            } else {
+                content_chunks += 1;
+                content_sum += chunk_chars;
+                tokenize_chunk(
+                    text,
+                    start,
+                    $end,
+                    chunk_index,
+                    cjk,
+                    &mut a,
+                    &mut variety,
+                    &mut periodic,
+                );
+            }
+        }};
+    }
+    for (i, d) in text.char_indices() {
+        if d.is_whitespace() {
+            if start != usize::MAX {
+                finish!(i);
+                start = usize::MAX;
+            }
             a.chars += 1;
-            pos += c.len_utf8();
             continue;
         }
-        // A chunk: up to the next whitespace
-        let start = pos;
-        let mut end = pos;
-        while end < bytes.len() {
-            let c = next_char(text, end);
-            if c.is_whitespace() {
-                break;
-            }
-            end += c.len_utf8();
+        if start == usize::MAX {
+            start = i;
+            chunk_chars = 0;
+            controls = 0;
+            sq = 0;
+            cu = 0;
+            cjk = false;
         }
-        let chunk = &text[start..end];
-        let chunk_index = a.chunks.min(u16::MAX as u32) as u16;
-        a.chunks += 1;
-        for c in chunk.chars() {
-            a.chars += 1;
-            a.nonspace += 1;
-            match c {
-                '[' => square += 1,
-                ']' => square -= 1,
-                '{' => curly += 1,
-                '}' => curly -= 1,
-                _ => {}
-            }
-            if c.is_control() && !matches!(c, '\t' | '\n' | '\r' | '\u{b}' | '\u{c}') {
-                a.controls += 1;
-            }
+        chunk_chars += 1;
+        match d {
+            '[' => sq += 1,
+            ']' => sq -= 1,
+            '{' => cu += 1,
+            '}' => cu -= 1,
+            _ => {}
         }
-        let core = chunk.trim_matches(is_edge);
-        if is_neutral(core) {
-            a.neutral_chunks += 1;
-            pos = end;
-            continue;
+        if d.is_control() && !matches!(d, '\t' | '\n' | '\r' | '\u{b}' | '\u{c}') {
+            controls += 1;
         }
-        content_chunks += 1;
-        content_sum += chunk.chars().count() as u32;
-        tokenize_chunk(text, start, end, chunk_index, &mut a, &mut variety);
-        pos = end;
+        if !cjk
+            && !d.is_ascii()
+            && matches!(script::of(d), script::HAN | script::KANA | script::HANGUL)
+        {
+            cjk = true;
+        }
+    }
+    if start != usize::MAX {
+        finish!(text.len());
     }
     a.unbalanced = square != 0 || curly != 0;
     a.content_chars = content_sum + content_chunks.saturating_sub(1);
     a.distinct_cased = variety.distinct;
     a.top_cased = variety.top;
     a.repeats = count_repeats(&a);
-    a.periodic = is_periodic(&a);
+    a.periodic = periodic.periodic();
     a
 }
 
@@ -435,34 +501,61 @@ pub(crate) const PERIOD_MAX: usize = 6;
 /// Only the first this many letters are looked at for periodicity.
 const PERIOD_LETTERS: usize = 256;
 
-fn is_periodic(a: &Analysis<'_>) -> bool {
-    let mut buf = ['\0'; PERIOD_LETTERS];
-    let mut tok = [0u16; PERIOD_LETTERS];
-    let mut n = 0usize;
-    'toks: for (ti, t) in a.toks.iter().enumerate() {
-        for c in a.text[t.start as usize..t.end as usize].chars() {
-            if !c.is_alphabetic() {
-                continue;
-            }
-            if n == PERIOD_LETTERS {
-                break 'toks;
-            }
-            buf[n] = if c.is_ascii() {
-                c.to_ascii_lowercase()
-            } else {
-                c.to_lowercase().next().unwrap_or(c)
-            };
-            tok[n] = ti.min(u16::MAX as usize) as u16;
-            n += 1;
+/// [`Analysis::periodic`], tracked as the letters go by: the last `PERIOD_MAX` case-folded
+/// letters, which periods still match, and the token of each of the first `PERIOD_MAX`
+/// letters.
+struct Periodic {
+    ring: [char; PERIOD_MAX + 2],
+    first_tok: [u16; PERIOD_MAX],
+    n: usize,
+    ok: u8,
+}
+
+impl Default for Periodic {
+    fn default() -> Self {
+        Periodic {
+            ring: ['\0'; PERIOD_MAX + 2],
+            first_tok: [0; PERIOD_MAX],
+            n: 0,
+            ok: (1 << PERIOD_MAX) - 1,
         }
     }
-    let letters = &buf[..n];
-    (1..=PERIOD_MAX).any(|p| {
-        // Three periods, or two of a unit of two or more words (`is the is the`, not
-        // `very very`)
-        let enough = n >= 3 * p || (n >= 2 * p && tok[p - 1] != tok[0]);
-        enough && (p..n).all(|i| letters[i] == letters[i - p])
-    })
+}
+
+impl Periodic {
+    #[inline]
+    fn letter(&mut self, folded: char, tok: u16) {
+        let n = self.n;
+        if n == PERIOD_LETTERS {
+            return;
+        }
+        if n < PERIOD_MAX {
+            self.first_tok[n] = tok;
+        }
+        let m = PERIOD_MAX + 2;
+        self.ring[n % m] = folded;
+        let mut ok = self.ok;
+        let mut bits = ok;
+        while bits != 0 {
+            let p = bits.trailing_zeros() as usize + 1;
+            bits &= bits - 1;
+            if n >= p && folded != self.ring[(n - p) % m] {
+                ok &= !(1 << (p - 1));
+            }
+        }
+        self.ok = ok;
+        self.n = n + 1;
+    }
+
+    fn periodic(&self) -> bool {
+        let n = self.n;
+        (1..=PERIOD_MAX).any(|p| {
+            // Three periods, or two of a unit of two or more words (`is the is the`, not
+            // `very very`)
+            let enough = n >= 3 * p || (n >= 2 * p && self.first_tok[p - 1] != self.first_tok[0]);
+            enough && self.ok & (1 << (p - 1)) != 0
+        })
+    }
 }
 
 /// The case-folded letters of cased scripts: counts for a–z and for up to 16 others, how
@@ -477,10 +570,11 @@ struct Variety {
 }
 
 impl Variety {
+    /// `c`: the letter; `folded`: it case-folded (the branch is on `c`, as it always was).
     #[inline]
-    fn add(&mut self, c: char) {
+    fn add(&mut self, c: char, folded: char) {
         let n = if c.is_ascii() {
-            let i = (c.to_ascii_lowercase() as u32 - 'a' as u32) as usize;
+            let i = (folded as u32 - 'a' as u32) as usize;
             let slot = &mut self.ascii[i];
             if *slot == 0 {
                 self.distinct += 1;
@@ -488,7 +582,7 @@ impl Variety {
             *slot = slot.saturating_add(1);
             *slot
         } else {
-            let u = c.to_lowercase().next().unwrap_or(c) as u32;
+            let u = folded as u32;
             match self.other[..self.n_other].iter_mut().find(|e| e.0 == u) {
                 Some(e) => {
                     e.1 = e.1.saturating_add(1);
@@ -532,23 +626,22 @@ fn count_repeats(a: &Analysis<'_>) -> u32 {
 }
 
 #[inline]
-fn next_char(text: &str, pos: usize) -> char {
-    let b = text.as_bytes()[pos];
-    if b < 0x80 {
-        b as char
-    } else {
-        text[pos..].chars().next().unwrap_or('\u{FFFD}')
-    }
+fn fold(c: char) -> char {
+    crate::lang::lower_char(c)
 }
 
 /// Splits one non-identifier chunk into word tokens and counts its other characters.
+/// `cjk`: the chunk has a Han, kana or Hangul character.
+#[allow(clippy::too_many_arguments)]
 fn tokenize_chunk(
     text: &str,
     start: usize,
     end: usize,
     chunk: u16,
+    cjk_chunk: bool,
     a: &mut Analysis<'_>,
     variety: &mut Variety,
+    periodic: &mut Periodic,
 ) {
     let s = &text[start..end];
     // Inside a chunk of Han, kana or Hangul (a whole sentence: `is_neutral`), a run of ASCII
@@ -556,9 +649,6 @@ fn tokenize_chunk(
     // letters with digits (`密码hunter2`, a UUID next to Hangul), flags
     // (`答案是flag{this_is_a_flag}`), hex (`哈希值deadbeefcafebabe`), URLs and emails
     // (`is_neutral`'s shapes). A run of digits alone (`6年`) is skipped as a number below.
-    let cjk_chunk = !s.is_ascii()
-        && s.chars()
-            .any(|c| matches!(script::of(c), script::HAN | script::KANA | script::HANGUL));
     let mut skip_until = 0usize;
     let mut cur: Option<(usize, u16, u8, CaseState, bool)> = None; // start, letters, script, case, apostrophe
     let mut last_letter_end = start;
@@ -575,7 +665,7 @@ fn tokenize_chunk(
             // The whole run of ASCII glued to the CJK text
             let run = s[i..].bytes().take_while(u8::is_ascii_graphic).count();
             let seg = s[i..i + run].trim_matches(is_edge);
-            if seg.bytes().any(|b| b.is_ascii_alphabetic()) && is_neutral(seg) {
+            if seg.bytes().any(|b| b.is_ascii_alphabetic()) && is_neutral(seg, false) {
                 close(
                     &mut cur,
                     last_letter_end,
@@ -588,7 +678,12 @@ fn tokenize_chunk(
                 continue;
             }
         }
-        if c.is_ascii_alphanumeric() && (i == 0 || !s.as_bytes()[i - 1].is_ascii_alphanumeric()) {
+        // A chunk that isn't an identifier has no ASCII digit outside the CJK scripts
+        // (`is_neutral`), so this only fires in a CJK chunk
+        if cjk_chunk
+            && c.is_ascii_alphanumeric()
+            && (i == 0 || !s.as_bytes()[i - 1].is_ascii_alphanumeric())
+        {
             let run = s[i..].bytes().take_while(u8::is_ascii_alphanumeric).count();
             let r = &s.as_bytes()[i..i + run];
             if r.iter().any(u8::is_ascii_digit) && r.iter().any(u8::is_ascii_alphabetic) {
@@ -626,10 +721,12 @@ fn tokenize_chunk(
             entry.1 = entry.1.saturating_add(1);
             entry.3.letter(c);
             a.script_letters[script::index(sc)] += 1;
+            let folded = fold(c);
             if sc & (script::LATIN | script::CYRILLIC | script::GREEK) != 0 {
                 a.cased_letters += 1;
-                variety.add(c);
+                variety.add(c, folded);
             }
+            periodic.letter(folded, a.toks.len().min(u16::MAX as usize) as u16);
             last_letter_end = at + c.len_utf8();
             last_char = c;
             continue;

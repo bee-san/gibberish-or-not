@@ -60,6 +60,8 @@ struct Args {
     write_check: bool,
     /// `fit --mode targets|budget` (default: targets for en, budget otherwise).
     fit_mode: Option<String>,
+    /// `fit --spend-rest`: use the whole false-positive budget (see `fit::spend_rest`).
+    spend_rest: bool,
     /// For latency estimates: this many extra copies of the first pack, under other codes.
     clones: usize,
     synthetic: usize,
@@ -81,6 +83,7 @@ fn parse_args() -> Result<Args, String> {
         write: false,
         write_check: false,
         fit_mode: None,
+        spend_rest: false,
         clones: 0,
         synthetic: 0,
     };
@@ -114,6 +117,7 @@ fn parse_args() -> Result<Args, String> {
             "--write" => a.write = true,
             "--check" => a.write_check = true,
             "--mode" => a.fit_mode = Some(val()?),
+            "--spend-rest" => a.spend_rest = true,
             "--clones" => a.clones = val()?.parse().map_err(|_| "bad --clones")?,
             "--synthetic" => a.synthetic = val()?.parse().map_err(|_| "bad --synthetic")?,
             "--fpr-scale" => a.fpr_scale = val()?.parse().map_err(|_| "bad --fpr-scale")?,
@@ -941,7 +945,7 @@ fn sizes(args: &Args) -> String {
 /// of the WASM module with every language after wasm-opt -Oz.
 const BUDGET_EN: usize = 1 << 20;
 const BUDGET_OTHER: usize = 400 << 10;
-const BUDGET_WASM: usize = 5_500 << 10;
+const BUDGET_WASM: usize = 6_100 << 10;
 
 /// `sizes [--wasm] [--check]`: the sizes table; with `--check`, fails over a budget.
 fn cmd_sizes(args: &Args) -> Result<(), String> {
@@ -1213,7 +1217,20 @@ fn cmd_fit(args: &Args) -> Result<(), String> {
     let pack = Pack::from_parts(&model, &cal)
         .or_else(|_| Pack::from_parts(&model, &placeholder_calibration(lang)))
         .map_err(|e| e.to_string())?;
-    let train = corpus::load(&args.corpus, "train")?;
+    let mut train = corpus::load(&args.corpus, "train")?;
+    // A pack may bring more training examples for the weights (docs/languages.md)
+    let extra = dir.join("fit.tsv");
+    let extra = if extra.exists() {
+        corpus::load_file(&extra)?
+    } else {
+        Vec::new()
+    };
+    let sources = if extra.is_empty() {
+        "the train split"
+    } else {
+        "the train split and fit.tsv"
+    };
+    train.extend(extra);
     let dev = corpus::load(&args.corpus, "dev")?;
     let r = fit::fit(
         pack,
@@ -1221,6 +1238,7 @@ fn cmd_fit(args: &Args) -> Result<(), String> {
         &dev,
         fit::Targets {
             scale: args.fpr_scale,
+            spend_rest: args.spend_rest,
             // English is the base pack: it sets the per-bucket targets every later pack
             // shares; every other pack spends gate 2's budget (docs/languages.md)
             mode: match args.fit_mode.as_deref() {
@@ -1232,6 +1250,7 @@ fn cmd_fit(args: &Args) -> Result<(), String> {
             },
         },
         args.l2,
+        sources,
     )?;
     // Check that the library accepts it
     Pack::from_parts(&model, &r.calibration)

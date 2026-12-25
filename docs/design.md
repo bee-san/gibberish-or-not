@@ -30,7 +30,7 @@ text ──► analysis (one pass, language-independent)            src/text.rs
       ──► candidate packs: those of the text's majority script  src/lib.rs
       ──► each candidate: n-gram pass → rank; below its gate: out  src/model.rs
       ──► best 3 by rank (4 under 20 letters, all under 12): word pass,
-           22 features, logistic logit, calibrated score         src/model.rs, src/pack.rs
+           24 features, logistic logit, calibrated score         src/model.rs, src/pack.rs
       ──► best score wins (ties: margin) → Detection { is_language, language, score }
 ```
 
@@ -72,16 +72,20 @@ text ──► analysis (one pass, language-independent)            src/text.rs
   by Viterbi over the word table, unknown letters at `lambda` (English -2.0 per letter),
   only if their n-gram score is plausible (≥ -1.45 for a 26-letter alphabet, the same rank
   for other packs) and only within a budget of 64 letters per text. Runs of Han or kana
-  (no spaces) are segmented in windows of 48 characters, with their own budget of 128. Unknown or rare tokens of text that is otherwise mostly words are checked for
+  (no spaces) are segmented in windows of 48 characters, with their own budget of 128; the
+  characters after it don't count in the word features. Unknown or rare tokens of text that is otherwise mostly words are checked for
   being one letter off by one from a much more frequent word (`romethinf`, `shem`): the
   signature of a cipher key with one wrong letter.
-- **Features** (22, in `pack::FEATURES`): bias; n-gram mean; known-letter coverage; word
+- **Features** (24, in `pack::FEATURES`): bias; n-gram mean; known-letter coverage; word
   score per letter; odd-case share; decoder-symbol, other-symbol and punctuation shares;
   foreign letters (of the pack's script but not its alphabet: words in other scripts are
   neutral); spaced or not; mean token length; identifier share; unbalanced brackets;
   space-less text entirely covered by known words; n-gram mean, coverage and word score
   again for space-less text only; unknown-token share; unknown lower-case letters in mixed-
-  case text; near-miss share; repeated words; letter variety.
+  case text; near-miss share; repeated words; letter variety. Two more are for packs
+  with hashed n-grams, and 0 for the others (whose calibrations leave them out): how much
+  better the first 64 letters fit the n-grams read forwards than backwards, and whether the
+  text starts with a mark that only follows text (`。了到我`).
 - **Classifier and calibration** (`pack::Bucket`): per length bucket (characters of the
   text without its identifiers: 1–3, 4–5, 6–7, 8–9, 10–14, 15–19, 20–29, 30–49, 50–99,
   100–199, 200+), a logistic-regression logit
@@ -156,6 +160,20 @@ one registry line, the format has one writer (`languages/common/packlib.py`) and
 reader (`src/pack.rs`), and custom packs load at run time (`Pack::from_bytes`). Rejected:
 a `build.rs` that discovers `languages/*/` (implicit, and a stray directory would ship),
 per-language Rust modules (12 PRs editing shared code).
+
+**Reading Han text backwards as well.** Chinese that `Reverse` or a wrong transposition key
+leaves in another order has the same characters, no spaces and no case, so only the pairs of
+characters tell it from writing, and many reversed pairs are words too (`是不`, `人国`). Rare
+characters make it worse: a sentence of classical Chinese can have a lower mean log10 P than
+shuffled everyday Chinese. The `forward` feature compares the text with itself, so the
+characters cancel out. On 12,600 Chinese texts of the dev sources (not the corpus), at the
+false-positive rates gate 2 allows, it takes recall from 79 / 48% (Tatoeba / book sentences,
+Medium) to 85 / 61% with the same n-grams, and `leading_mark` to 88 / 63%. It costs a second pass
+over at most 64 letters, only in packs with hashed n-grams, only for texts that pass the gate.
+
+**Folded characters** (`FOLD`): Traditional and Simplified Chinese write the same words with
+different characters. A pack that knows both needs every n-gram and word twice; one that reads
+Traditional characters as Simplified needs each once.
 
 **Many languages: a cheap first look, then full scoring of few packs, in rank order.**
 Ciphey checks thousands of candidates per search, mostly junk, so the target is for all
@@ -244,6 +262,35 @@ it is a second opinion.
 - Not every text gains. A wrong pack that now gets the full pass can rank first and reject:
   with 9 packs `Zagon marchewki.` (pl) and `fall'n tip tip tap` (an English line in the German
   slice) are lost.
+
+**Speed: the same answers, faster.** With the Russian pack on main the p50 was 3.0 µs on the
+slowest GitHub runners, at the limit of gate 5, and Italian, Chinese, Japanese and Korean
+were still to come. No scoring changed; the passes were made cheaper (25 December 2026):
+
+- `text::analyze` reads the text once instead of five times: the chunk scan, the identifier
+  test and the tokenizer share what they find, and periodicity is tracked as the letters go
+  by instead of in a second pass with 1.5 KB of stack buffers. ASCII punctuation, casing and
+  folding have fast paths, and Cyrillic case folding is arithmetic.
+- The dense n-gram pass hoists its table slices, keeps the context as a rolling base-`alpha`
+  number (no division per letter) and reads ASCII tokens as bytes. A pack's rank offset is
+  resolved when the pack is loaded, not for every text.
+- The word pass makes its normalise buffers once per pack instead of once per token, and the
+  tokenizer hands it the token's letter count.
+- `best_in` allocates no pack list for a text under 12 letters.
+
+Every dev sample's score, language, verdicts and 22 features are bit-identical to main
+(89,623 samples) and `gib-bench gate` passes. Four runs alternating with main on each of six
+GitHub runners, p50 / p99:
+
+| CPU | main | this change |
+|---|---|---|
+| AMD EPYC 9V45 | 1.4–1.5 / 12.6–13.4 µs | 0.96–1.0 / 11.2–12.2 µs |
+| Intel Xeon 6973P-C | 2.2 / 14.9–15.3 µs | 1.2 / 12.9–13.3 µs |
+| Intel Xeon 6975P-C | 2.4 / 16.1–16.2 µs | 1.3–1.4 / 14.0–14.5 µs |
+| Xeon Platinum 8573C | 2.9–3.0 / 19.1–20.0 µs | 2.2–2.3 / 16.4–17.2 µs |
+| AMD EPYC 7763 | 3.1–3.2 / 20.8–21.9 µs | 2.5 / 18.7–20.5 µs |
+
+That leaves about 0.5 µs at p50 on the slowest runner for the four packs still to come.
 
 **The CLI has no dependencies** (feature `cli`), instead of clap: the library pulls in
 nothing for it.

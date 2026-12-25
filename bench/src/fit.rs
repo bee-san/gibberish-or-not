@@ -269,6 +269,8 @@ pub enum Mode {
 pub struct Targets {
     pub scale: f64,
     pub mode: Mode,
+    /// Budget mode: lower the thresholds with what is left of the budget ([`spend_rest`]).
+    pub spend_rest: bool,
 }
 
 /// Gate 2 (docs/languages.md): the rise of the shared junk false-positive rate one pack may
@@ -607,6 +609,94 @@ fn threshold_positives(pos: &[Vec<f64>]) -> Vec<Vec<f64>> {
         .collect()
 }
 
+/// The parts of the way to the next junk text that [`spend_rest`] may go. The one used, per
+/// sensitivity, is the first that keeps within the budget in the split-half check.
+const GAPS: [f64; 6] = [0.9, 0.8, 0.7, 0.6, 0.5, 0.0];
+
+/// How far [`spend_rest`] lowers a threshold at a time (logit).
+const REST_STEP: f64 = 0.05;
+
+/// `--spend-rest`: thresholds lowered further than [`allocate_with`] put them. It stops at
+/// the lowest dev positive worth its price, with the budget often not used up. That is as low
+/// as a language needs whose dev positives are like the rest of its texts. Korean's are
+/// easier (short Tatoeba sentences; its test split has Wikipedia's as well), so
+///
+/// 1. the rest of the budget lowers the thresholds, always where the expected junk rate is
+///    lowest, within the caps;
+/// 2. each goes `gap` of the way that is left to the next junk text, which adds no false
+///    positive on dev (`budget_thresholds` tries [`GAPS`]);
+/// 3. a bucket with too few negatives for the tail model, which the budget can't lower, takes
+///    the threshold of the bucket before it, if that is lower and lets no more junk in.
+fn spend_rest(
+    thresholds: &[f64],
+    buckets: &[(Vec<f64>, Vec<f64>)],
+    budget: f64,
+    caps: &[f64],
+    gap: f64,
+) -> Vec<f64> {
+    let mut t = thresholds.to_vec();
+    let modelled = |b: usize| buckets[b].1.len() > TAIL_SAMPLES + 1;
+    let price = |b: usize, t: f64| cost(&buckets[b].1, t, true);
+    let below = |b: usize, t: f64| buckets[b].1.partition_point(|&z| z < t);
+    let seen = |b: usize, t: f64| buckets[b].1.len() - below(b, t);
+    let mut spent: f64 = t.iter().enumerate().map(|(b, &t)| price(b, t)).sum();
+    loop {
+        let next = (0..t.len())
+            .filter(|&b| modelled(b))
+            .filter_map(|b| {
+                let lower = t[b] - REST_STEP;
+                let after = price(b, lower);
+                let more = after - price(b, t[b]);
+                let capped = seen(b, lower) > seen(b, t[b]) && seen(b, lower) as f64 > caps[b];
+                let rate = after / buckets[b].1.len() as f64;
+                (!capped && spent + more <= budget).then_some((b, more, rate))
+            })
+            .min_by(|x, y| x.2.total_cmp(&y.2));
+        let Some((b, more, _)) = next else { break };
+        spent += more;
+        t[b] -= REST_STEP;
+    }
+    for b in 0..t.len() {
+        if let Some(&junk) = below(b, t[b]).checked_sub(1).map(|n| &buckets[b].1[n]) {
+            t[b] -= gap * (t[b] - junk);
+        }
+    }
+    for b in 1..t.len() {
+        if !modelled(b) && t[b - 1] < t[b] && seen(b, t[b - 1]) == seen(b, t[b]) {
+            t[b] = t[b - 1];
+        }
+    }
+    t
+}
+
+/// The split-half check of a way to set thresholds, `allocate(buckets, budget, caps)`: the
+/// false positives on each half of the negatives with the thresholds set on the other.
+fn split_half(
+    buckets: &[(Vec<f64>, Vec<f64>)],
+    budget: f64,
+    caps: &[f64],
+    allocate: impl Fn(&[(Vec<f64>, Vec<f64>)], f64, &[f64]) -> Vec<f64>,
+) -> usize {
+    let half_caps: Vec<f64> = caps.iter().map(|c| c / 2.0).collect();
+    let every_other = |neg: &[f64], h: usize| neg.iter().copied().skip(h).step_by(2).collect();
+    (0..2)
+        .map(|h| {
+            let half: Vec<(Vec<f64>, Vec<f64>)> = buckets
+                .iter()
+                .map(|(pos, neg)| (pos.clone(), every_other(neg, h)))
+                .collect();
+            allocate(&half, budget / 2.0, &half_caps)
+                .iter()
+                .zip(buckets)
+                .map(|(t, (_, neg))| {
+                    let other: Vec<f64> = every_other(neg, 1 - h);
+                    other.iter().filter(|z| *z >= t).count()
+                })
+                .sum::<usize>()
+        })
+        .sum()
+}
+
 /// Mode::Budget: per sensitivity, gate 2's allowance of new false positives on dev
 /// (`GATE2_RISE` of all dev negatives, times `targets.scale`), spent over all buckets where
 /// it buys the most recall. Negatives the other built-in packs already accept at that
@@ -671,39 +761,31 @@ fn budget_thresholds(
                     * bucket_neg[b] as f64,
             );
         }
-        let t = allocate_with(&pairs, budget, Some(&caps), true);
+        let allocate = |gap: f64| {
+            move |pairs: &[(Vec<f64>, Vec<f64>)], budget: f64, caps: &[f64]| {
+                let t = allocate_with(pairs, budget, Some(caps), true);
+                if targets.spend_rest {
+                    spend_rest(&t, pairs, budget, caps, gap)
+                } else {
+                    t
+                }
+            }
+        };
+        let gaps = if targets.spend_rest {
+            &GAPS[..]
+        } else {
+            &[0.0]
+        };
+        let (gap, half_fp) = gaps
+            .iter()
+            .map(|&gap| (gap, split_half(&pairs, budget, &caps, allocate(gap))))
+            .find(|&(gap, half_fp)| half_fp as f64 <= budget || gap == 0.0)
+            .expect("the last gap is 0");
+        let t = allocate(gap)(&pairs, budget, &caps);
         let mut new_fp = 0usize;
         for (b, tb) in t.iter().enumerate() {
             thresholds[b][i] = *tb;
             new_fp += pairs[b].1.iter().filter(|&&z| z >= *tb).count();
-        }
-        // Split-half: allocate on one half of the negatives, count on the other
-        let mut half_fp = 0usize;
-        for h in 0..2 {
-            let halves: Vec<(Vec<f64>, Vec<f64>)> = pairs
-                .iter()
-                .map(|(pos, neg)| {
-                    (
-                        pos.clone(),
-                        neg.iter().copied().skip(h).step_by(2).collect(),
-                    )
-                })
-                .collect();
-            let th = allocate_with(
-                &halves,
-                budget / 2.0,
-                Some(&caps.iter().map(|c| c / 2.0).collect::<Vec<_>>()),
-                true,
-            );
-            for (b, tb) in th.iter().enumerate() {
-                half_fp += pairs[b]
-                    .1
-                    .iter()
-                    .skip(1 - h)
-                    .step_by(2)
-                    .filter(|&&z| z >= *tb)
-                    .count();
-            }
         }
         let accepted: usize = own_pos
             .iter()
@@ -712,9 +794,10 @@ fn budget_thresholds(
             .sum();
         let total: usize = own_pos.iter().map(Vec::len).sum();
         lines.push(format!(
-            "budget {}: {new_fp} new dev false positives for a budget of {budget:.1} (split-half {half_fp}); dev recall of the pack {:.3}",
+            "budget {}: {new_fp} new dev false positives for a budget of {budget:.1} (split-half {half_fp}); dev recall of the pack {:.3}{}",
             ["High", "Medium", "Low"][i],
             ratio(accepted, total),
+            if targets.spend_rest { format!("; {gap} of the gap to the next junk") } else { String::new() }
         ));
     }
 }
@@ -810,6 +893,7 @@ pub fn fit(
     dev_samples: &[Sample],
     targets: Targets,
     l2: f64,
+    sources: &str,
 ) -> Result<FitReport, String> {
     let lang = pack.lang();
     let names = Detector::feature_names();
@@ -821,16 +905,26 @@ pub fn fit(
     cal.push_str("gon-calibration 1\n");
     cal.push_str(&format!("lang {}\n", lang.code()));
     cal.push_str("features");
-    for f in names {
+    // The features after the base ones are 0 for a dense pack: its calibration leaves them out
+    let named = (Detector::base_features()..names.len())
+        .rev()
+        .find(|&j| {
+            tr.iter()
+                .filter_map(|(e, _, _)| e.as_ref())
+                .any(|e| e.x[j] != 0.0)
+        })
+        .map_or(Detector::base_features(), |j| j + 1);
+    for f in &names[..named] {
         cal.push(' ');
         cal.push_str(f);
     }
     cal.push('\n');
     cal.push_str(&format!(
-        "# written by `gib-bench fit --lang {}`: weights from the train split (l2 {l2}), anchors from the dev split, mode {:?} x{}\n",
+        "# written by `gib-bench fit --lang {}`: weights from {sources} (l2 {l2}), anchors from the dev split, mode {:?} x{}{}\n",
         lang.code(),
         targets.mode,
-        targets.scale
+        targets.scale,
+        if targets.spend_rest { " spend-rest" } else { "" }
     ));
     // The gate: below every train and dev positive's rank, with a margin
     let gate = base_gate(&tr, &dv);
@@ -1045,7 +1139,7 @@ pub fn fit(
             "bucket {lo} {}",
             hi.map_or("inf".into(), |h| h.to_string())
         ));
-        for v in &d.w {
+        for v in &d.w[..named] {
             cal.push_str(&format!(" {}", *v as f32));
         }
         cal.push_str(" |");
@@ -1104,6 +1198,42 @@ mod tests {
         assert_eq!(t[at(100)].len(), BUCKET_GATE_MIN + 1);
         assert!(t[at(100)].contains(&3.0) && !t[at(100)].contains(&1.0));
         assert_eq!(t[at(200)], t[at(100)]);
+    }
+
+    #[test]
+    fn the_rest_of_the_budget_lowers_the_thresholds() {
+        let buckets = vec![
+            (vec![9.0], many_negatives()),
+            // Too few negatives for the tail model
+            (vec![9.0], vec![-8.0, -7.0]),
+        ];
+        let first = allocate_with(&buckets, 2.0, Some(&[2.0, 2.0]), true);
+        assert!(first.iter().all(|&t| t > 8.9));
+        let t = spend_rest(&first, &buckets, 2.0, &[2.0, 2.0], 0.5);
+        assert!(t[0] < 1.0, "{t:?}");
+        // ... which gets half of the gap at least
+        assert!(t[1] <= (first[1] - 7.0) / 2.0 + 1e-9, "{t:?}");
+        let few = vec![buckets[0].clone(), (vec![9.0], vec![])];
+        let t = spend_rest(&first, &few, 2.0, &[2.0, 2.0], 0.5);
+        assert_eq!(t[1], t[0], "no junk at all: as the bucket before");
+        assert!(buckets[0].1.iter().all(|&z| z < t[0]), "no junk accepted");
+        // No budget left: half of the gap to the highest junk (-0.1)
+        let none = spend_rest(&first, &buckets, 0.0, &[2.0, 2.0], 0.5);
+        assert!((none[0] - (first[0] - 0.1) / 2.0).abs() < 1e-9, "{none:?}");
+        // The cap holds
+        let capped = spend_rest(&first, &buckets, 50.0, &[3.0, 3.0], 0.5);
+        assert_eq!(buckets[0].1.iter().filter(|&&z| z >= capped[0]).count(), 3);
+    }
+
+    #[test]
+    fn split_half_counts_the_other_half() {
+        let buckets = vec![(vec![], vec![1.0, 2.0, 3.0, 4.0, 5.0])];
+        // Half 0 is 1, 3, 5 and half 1 is 2, 4: thresholds at the top of each
+        let top = |b: &[(Vec<f64>, Vec<f64>)], budget: f64, caps: &[f64]| {
+            assert_eq!((budget, caps), (1.0, &[0.5][..]));
+            vec![*b[0].1.last().unwrap()]
+        };
+        assert_eq!(split_half(&buckets, 2.0, &[1.0], top), 1, "only 5 >= 4");
     }
 
     #[test]

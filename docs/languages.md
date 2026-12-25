@@ -68,6 +68,9 @@ build. A pack has:
   model, so that a uniform model of your units scores about 0).
 - **Case overrides** (`CASE`, optional): characters lower-cased before Unicode's rules
   (Turkish `I`→`ı`, `İ`→`i`).
+- **Folded characters** (`FOLD`, optional, `write_model(fold=...)`): Han characters (U+4E00 to
+  U+9FFF) that n-grams and words read as another one, 4 bytes each. With Traditional Chinese
+  read as Simplified, one table serves both.
 - **Alphabet** (`ALPH`) and **dense n-grams** (`NGRM` kind 0), for alphabetic scripts:
   characters map to symbols `0..A`; several characters may share one (fold rare accents
   into their base letter if your alphabet is large); upper case is found by lower-casing.
@@ -79,7 +82,10 @@ build. A pack has:
 - **Hashed n-grams** (`NGRM` kind 1), for large alphabets (Han, kana, Hangul syllables) or
   to fit an order-4 model in the budget: code points as units, per order a table of `2^b`
   u16 slots (8-bit fingerprint, 8-bit quantised log10 P) with a log10 backoff per order;
-  `packlib.hashed_tables` builds them.
+  `packlib.hashed_tables` builds them. The reader only adds the values up, so they needn't be
+  log10 P: with the character's own log10 P taken off (how much likelier it is here than
+  anywhere), rare characters stop counting against a text. A slot takes the first n-gram that
+  is written to it, so offer the best ones first, and more than there are slots.
 - **Words** (`WORD`, optional but recommended): up to ~100k words in 15 frequency classes
   (`log10 P` from -1.0 to -8.0 in half steps), hashed (28-bit fingerprints, two-choice
   8-slot buckets). Normalised as the library looks them up: lower case (with the pack's
@@ -91,10 +97,18 @@ build. A pack has:
   is far below the language (a fixed rank, the same for every pack: set `rank_offset` for
   hashed models). `tests/fixtures/make_hashed_fixture.py` builds a tiny hashed Han pack
   with `packlib`: a worked example of the hashed path.
+- **Suffixes** (`SUFX`, optional; `packlib.write_model(suffixes=(cost, min_stem, [...]))`):
+  what a language writes onto the end of a word, for one with more pairs of word and suffix
+  than a list has room for. An unlisted token that is a listed word of at least `min_stem`
+  characters and one of these counts as a known word, at the listed word's log10 P plus
+  `cost`. Korean lists `눈보라` and the particles, and knows `눈보라가`, `눈보라를` and
+  `눈보라에서는`. On its dev split that covered 5.4% of the words, 40% of those not in the list,
+  and 0.7% of the junk's. A free split into listed words (`seg_min_letters` for spaced text)
+  was tried first and lost recall, since the pieces of transposed Korean are words as well.
 
 `calibration.txt` is written by `gib-bench fit` (don't edit it by hand): the n-gram gate,
 the pre-gate, and per length bucket (characters of the text without identifiers) the
-logistic weights of the 22 features, the five anchors that map the logit to the score, and
+logistic weights of the features, the five anchors that map the logit to the score, and
 the bucket's own n-gram gate.
 
 Every pack that is scored computes the same features as `fit` used, whatever the other
@@ -112,6 +126,12 @@ packs (next section).
   anything without a clear licence. CC BY-SA and unclear sources may be used for
   evaluation only, and never committed except as frozen evaluation sets with their licence
   noted.
+- **More examples for the classifier's weights** (`languages/<code>/fit.tsv`, optional, in the
+  corpus's format): `fit` adds them to the train split. The corpus has 466 to 3,600 train
+  positives per language, few for 24 weights in four length groups. Take them from your training
+  sources, and leave them and the corpus's train positives out of the counts: text that the
+  n-grams have seen scores better than new text, and the weights learn that. The thresholds
+  still come from the dev split alone.
 - **Train on the train split's sources only.** Never fit on the corpus's dev or test
   sources: the Gutenberg books `book_split` puts in dev or test, the Tatoeba contributors
   `packlib.tatoeba_split` puts in dev or test (use `packlib.tatoeba_train_texts`), and any
@@ -136,8 +156,10 @@ packs (next section).
 ## Budget
 
 - `model.bin` + `calibration.txt` <= **400 KB** (409,600 bytes) per language. English has 1 MB.
-- All 13 languages <= **5.5 MB** in the WASM module after `wasm-opt -Oz`
-  (`gib-bench sizes --wasm`). English with the code is 1.23 MB today.
+- All 13 languages <= **6.1 MB** (6,100 KB) in the WASM module after `wasm-opt -Oz`
+  (`gib-bench sizes --wasm`). It was 5.5 MB until 25 December 2026, which 13 packs at the size
+  allowed above can't meet: with 12 packs the module has 5,624 KB (5,326 KB of packs, 299 KB of
+  code and passwords), and a thirteenth adds up to 400 KB.
 - Change a budget only with measurements and gib-lead's agreement.
 
 ## How detection works with many languages
@@ -232,6 +254,14 @@ characters) gets its thresholds from the dev positives of its whole weight group
 has the same weights. The dev figures say little about such a bucket: check it on texts of
 your own.
 
+`fit --spend-rest` uses the whole budget. Without it, thresholds stop at the lowest dev
+positive worth its price, often with budget left. That suits a language whose dev positives
+are like the rest of its texts. If yours are easier than the test split's (Korean: only
+Tatoeba in train and dev, Wikipedia too in test), the rest of the budget lowers the thresholds
+where the expected junk rate is lowest, and each one then goes part of the way to the next junk
+text, which costs nothing on dev: up to 90%, as far as `fit`'s split-half figure stays within the
+budget. The option is written into `calibration.txt`.
+
 Build your pack with every pack already on main compiled in, and refit after rebasing
 onto a main that gained a language. `--fpr-scale` multiplies the budget (default 1).
 Leave it at 1 unless your measurements say otherwise, and say why in your README.
@@ -266,6 +296,13 @@ unless it says test; put each table in your PR and README.
    them is often real text: 79% of the reversed 2-character Japanese cuts in dev occur 10
    or more times in the Japanese pilot's training text. `gib-bench` prints both figures
    ("Chinese and Japanese without phrases").
+   **Chinese has its own floors at Medium**: 88% overall instead of 90%, and 85% for sentences
+   instead of 95%. In return, modern sentences (category `sentence` from Tatoeba, dev split) at
+   Medium >= 95%, so the exception covers classical Chinese only. gib-lead set these floors on
+   25 December 2026, **after** the pack's test result (89.4% overall, 88.5% of the sentences). The
+   misses are short classical sentences from old books: on dev at Medium the pack accepts 78.8% of
+   the book texts and 97.6% of the modern ones. Even n-gram counts without a size limit reach only
+   about 93% on dev's mix of sentences (languages/zh/README.md).
 2. **Shared junk FPR**: your pack raises the junk false-positive rate of all negatives (all
    languages' junk and the noise) by at most **0.01 percentage points at Low, 0.02 at
    Medium, 0.05 at High** (dev, overall), compared with the same detector without it
