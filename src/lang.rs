@@ -196,9 +196,9 @@ pub(crate) mod script {
     }
 }
 
-/// `c` lower-cased: ASCII and Cyrillic (U+0400..U+045F) by arithmetic, the rest by
-/// Unicode's rules. The two blocks are most of the text this crate sees, and
-/// `char::to_lowercase` is a table search.
+/// `c` lower-cased: ASCII, Cyrillic (U+0400..U+045F), Latin-1 and Latin Extended-A by
+/// arithmetic, the rest by Unicode's rules. Those blocks are most of the text this crate
+/// sees, and `char::to_lowercase` is a table search.
 #[inline]
 pub(crate) fn lower_char(c: char) -> char {
     if c.is_ascii() {
@@ -215,11 +215,48 @@ pub(crate) fn lower_char(c: char) -> char {
         };
         return char::from_u32(l).unwrap_or(c);
     }
+    if (0xC0..=0xFF).contains(&u) {
+        // Latin-1 letters: upper case is U+00C0..U+00DE (without ×), lower case U+00DF..U+00FF
+        if (0xC0..=0xDE).contains(&u) && u != 0xD7 {
+            return char::from_u32(u + 0x20).unwrap_or(c);
+        }
+        return c;
+    }
+    if (0x100..=0x17F).contains(&u) {
+        // Latin Extended-A: mostly pairs (upper, lower) one apart, with a few single-case
+        // letters and two whose lower case is elsewhere
+        let l = match u {
+            0x130 => 0x69, // İ -> i (Unicode's full mapping starts with i)
+            0x178 => 0xFF, // Ÿ -> ÿ
+            0x138 | 0x149 | 0x17F => u,
+            _ => {
+                let upper = if (0x100..=0x137).contains(&u) || (0x14A..=0x177).contains(&u) {
+                    u % 2 == 0
+                } else {
+                    u % 2 == 1
+                };
+                if upper {
+                    u + 1
+                } else {
+                    u
+                }
+            }
+        };
+        return char::from_u32(l).unwrap_or(c);
+    }
+    // Han, kana and Hangul have no case
+    if (0x3040..=0x30FF).contains(&u)
+        || (0x3400..=0x4DBF).contains(&u)
+        || (0x4E00..=0x9FFF).contains(&u)
+        || (0xAC00..=0xD7A3).contains(&u)
+    {
+        return c;
+    }
     c.to_lowercase().next().unwrap_or(c)
 }
 
-/// Whether `c` is upper case, and whether it is lower case: ASCII and Cyrillic by
-/// arithmetic, the rest by Unicode's rules.
+/// Whether `c` is upper case, and whether it is lower case: ASCII, Cyrillic, Latin-1 and
+/// Latin Extended-A by arithmetic, the rest by Unicode's rules.
 #[inline]
 pub(crate) fn case_of(c: char) -> (bool, bool) {
     if c.is_ascii() {
@@ -229,7 +266,58 @@ pub(crate) fn case_of(c: char) -> (bool, bool) {
     if (0x400..=0x45F).contains(&u) {
         return (u < 0x430, u >= 0x430);
     }
+    if (0xC0..=0xFF).contains(&u) {
+        if u == 0xD7 || u == 0xF7 {
+            return (false, false);
+        }
+        return (u <= 0xDE, u >= 0xDF);
+    }
+    if (0x100..=0x17F).contains(&u) {
+        let upper = match u {
+            0x131 | 0x138 | 0x149 | 0x17F => false,
+            0x178 => true,
+            _ => {
+                if (0x100..=0x137).contains(&u) || (0x14A..=0x177).contains(&u) {
+                    u % 2 == 0
+                } else {
+                    u % 2 == 1
+                }
+            }
+        };
+        return (upper, !upper);
+    }
+    // Han, kana and Hangul have no case
+    if (0x3040..=0x30FF).contains(&u)
+        || (0x3400..=0x4DBF).contains(&u)
+        || (0x4E00..=0x9FFF).contains(&u)
+        || (0xAC00..=0xD7A3).contains(&u)
+    {
+        return (false, false);
+    }
     (c.is_uppercase(), c.is_lowercase())
+}
+
+/// Whether `c` is a letter: the common alphabetic blocks by range, the rest by Unicode's
+/// rules (a table search).
+#[inline]
+pub(crate) fn is_alpha(c: char) -> bool {
+    let u = c as u32;
+    if u < 0x80 {
+        return (u as u8).is_ascii_alphabetic();
+    }
+    if (0xC0..=0xFF).contains(&u) {
+        return u != 0xD7 && u != 0xF7;
+    }
+    if (0x100..=0x17F).contains(&u)
+        || (0x400..=0x45F).contains(&u)
+        || (0x4E00..=0x9FFF).contains(&u)
+        || (0x3041..=0x3096).contains(&u)
+        || (0x30A1..=0x30FA).contains(&u)
+        || (0xAC00..=0xD7A3).contains(&u)
+    {
+        return true;
+    }
+    c.is_alphabetic()
 }
 
 #[cfg(test)]
@@ -272,6 +360,35 @@ mod tests {
             "zh-中国",
         ] {
             assert_eq!(Lang::from_code(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn fast_case_and_alpha_match_unicode() {
+        // Every character in the fast-path blocks agrees with Unicode's own rules
+        for u in 0x80u32..=0x530 {
+            let Some(c) = char::from_u32(u) else { continue };
+            assert_eq!(is_alpha(c), c.is_alphabetic(), "alpha {u:#x}");
+            assert_eq!(
+                case_of(c),
+                (c.is_uppercase(), c.is_lowercase()),
+                "case {u:#x}"
+            );
+            assert_eq!(
+                lower_char(c),
+                c.to_lowercase().next().unwrap_or(c),
+                "lower {u:#x}"
+            );
+        }
+        for u in 0x4E00u32..=0x9FFF {
+            let c = char::from_u32(u).unwrap();
+            assert_eq!(is_alpha(c), c.is_alphabetic(), "alpha {u:#x}");
+        }
+        for (lo, hi) in [(0x3041u32, 0x3096u32), (0x30A1, 0x30FA), (0xAC00, 0xD7A3)] {
+            for u in lo..=hi {
+                let c = char::from_u32(u).unwrap();
+                assert_eq!(is_alpha(c), c.is_alphabetic(), "alpha {u:#x}");
+            }
         }
     }
 

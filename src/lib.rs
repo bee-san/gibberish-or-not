@@ -147,6 +147,76 @@ pub struct Detection {
     pub score: f32,
 }
 
+/// A small stack buffer with a `Vec` spill for the rare case of more items than fit inline.
+struct InlineVec<T: Copy, const N: usize> {
+    inline: [T; N],
+    len: usize,
+    spill: Vec<T>,
+}
+
+impl<T: Copy, const N: usize> InlineVec<T, N> {
+    #[inline]
+    fn new(fill: T) -> InlineVec<T, N> {
+        InlineVec {
+            inline: [fill; N],
+            len: 0,
+            spill: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, x: T) {
+        if self.len < N {
+            self.inline[self.len] = x;
+        } else {
+            if self.spill.is_empty() {
+                self.spill.extend_from_slice(&self.inline);
+            }
+            self.spill.push(x);
+        }
+        self.len += 1;
+    }
+
+    #[inline]
+    fn as_slice(&self) -> &[T] {
+        if self.spill.is_empty() {
+            &self.inline[..self.len]
+        } else {
+            &self.spill
+        }
+    }
+
+    #[inline]
+    fn as_mut_slice(&mut self) -> &mut [T] {
+        if self.spill.is_empty() {
+            &mut self.inline[..self.len]
+        } else {
+            &mut self.spill
+        }
+    }
+
+    fn retain(&mut self, mut f: impl FnMut(&T) -> bool) {
+        if self.spill.is_empty() {
+            let mut w = 0usize;
+            for r in 0..self.len {
+                if f(&self.inline[r]) {
+                    if w != r {
+                        self.inline[w] = self.inline[r];
+                    }
+                    w += 1;
+                }
+            }
+            self.len = w;
+        } else {
+            self.spill.retain(|x| f(x));
+            self.len = self.spill.len();
+        }
+    }
+}
+
+/// How many packs of one script are ranked inline before spilling to the heap.
+const INLINE_PACKS: usize = 16;
+
 /// A configured detector: which languages, and how strict.
 ///
 /// Cheap to clone and to build (the packs are shared and parsed once); `Send` and `Sync`.
@@ -300,24 +370,25 @@ impl Detector {
             n_group += 1;
             any_pregate |= p.calibration.pregate.is_finite();
         }
-        let mut candidates: Vec<(&Pack, model::NgramPass, f32)> = Vec::with_capacity(n_group);
+        let mut candidates: InlineVec<(&Pack, model::NgramPass, f32), INLINE_PACKS> =
+            InlineVec::new((self.packs[0].as_ref(), model::NgramPass::EMPTY, 0.0));
         if long && (n_group > PRE_MIN || any_pregate) {
-            let mut packs: Vec<(&Pack, f32)> = self
-                .packs
-                .iter()
-                .filter(|p| in_group(p))
-                .map(|p| (&**p, f32::INFINITY))
-                .collect();
+            let mut packs: InlineVec<(&Pack, f32), INLINE_PACKS> =
+                InlineVec::new((self.packs[0].as_ref(), f32::INFINITY));
+            for p in self.packs.iter().filter(|p| in_group(p)) {
+                packs.push((&**p, f32::INFINITY));
+            }
             let lead = model::Lead::new(a);
-            for (p, r) in &mut packs {
+            for (p, r) in packs.as_mut_slice().iter_mut() {
                 // Hashed models have no pre-rank: they are kept (sorted first)
                 *r = model::pre_rank(p, &lead).unwrap_or(f32::INFINITY);
             }
             packs.retain(|(p, r)| *r >= p.calibration.pregate);
-            if packs.len() > PRE_MIN {
+            if packs.len > PRE_MIN {
                 // Stable: on a tie, the earlier pack (registry order) first
-                packs.sort_by(|x, y| y.1.total_cmp(&x.1));
+                packs.as_mut_slice().sort_by(|x, y| y.1.total_cmp(&x.1));
                 let best = packs
+                    .as_slice()
                     .iter()
                     .map(|p| p.1)
                     .find(|r| r.is_finite())
@@ -334,7 +405,7 @@ impl Detector {
             // The full n-gram pass ranks them. Of a long text, only the best TOP_K (or
             // TOP_K_SHORT) within RANK_WINDOW of the best are looked at; texts under
             // ALL_PACKS_BELOW_LETTERS get all (their ranks are noisy, and they are cheap).
-            for (p, _) in packs {
+            for &(p, _) in packs.as_slice() {
                 let ng = model::ngram_pass(p, a);
                 if let Some(ng) = ng {
                     let rank = ng.rank(p);
@@ -350,18 +421,21 @@ impl Detector {
                 }
             }
         }
-        candidates.sort_by(|x, y| y.2.total_cmp(&x.2));
-        if long && candidates.len() > 1 {
-            candidates.truncate(if a.letters < SHORT_LETTERS {
+        candidates
+            .as_mut_slice()
+            .sort_by(|x, y| y.2.total_cmp(&x.2));
+        if long && candidates.len > 1 {
+            let n = if a.letters < SHORT_LETTERS {
                 TOP_K_SHORT
             } else {
                 TOP_K
-            });
-            let top = candidates[0].2;
+            };
+            candidates.len = candidates.len.min(n);
+            let top = candidates.as_slice()[0].2;
             candidates.retain(|c| c.2 >= top - RANK_WINDOW);
         }
         let mut best: Option<(f32, f32, Lang)> = None;
-        for (pack, ng, rank) in &candidates {
+        for (pack, ng, rank) in candidates.as_slice() {
             // A pack whose gate the text's rank is below scores 0: of a long text it settles
             // this script (the packs after it fit the text worse); a short one goes on
             if *rank < pack.calibration.gate_for(a.content_chars) {
