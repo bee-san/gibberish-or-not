@@ -1,0 +1,193 @@
+{
+ "inputs": [
+  {
+   "file": "tatoeba-20261219/kor_sentences_detailed.tsv.bz2",
+   "url": "https://downloads.tatoeba.org/exports/per_language/kor/kor_sentences_detailed.tsv.bz2",
+   "licence": "CC BY 2.0 FR",
+   "source": "tatoeba",
+   "bytes": 306756,
+   "sha256": "f1700103f9d787734540cee195c8debf23cf56e6d7ad172c11f040770db0ce65"
+  },
+  {
+   "file": "mot-ko/kor_voakorea-v1.11.tgz",
+   "url": "https://github.com/bltlab/mot/releases/download/v1.11/kor_voakorea.tgz",
+   "licence": "public domain (Voice of America); collection CC BY 4.0",
+   "source": "voa",
+   "bytes": 343095260,
+   "sha256": "4b1ba8d20a46e491dbc21daee8951b6868391994c16d4cee2a5f4d6fe0d569a0"
+  },
+  {
+   "file": "globalvoices-ko/GlobalVoices-v2018q4-mono-ko.txt.gz",
+   "url": "https://object.pouta.csc.fi/OPUS-GlobalVoices/v2018q4/mono/ko.txt.gz",
+   "licence": "CC BY 3.0",
+   "source": "globalvoices",
+   "bytes": 591577,
+   "sha256": "a3e62ef37dc98927ec3d8330d3529b9fe4dacd2ddd4d5efb461f4420ebc28c0d"
+  },
+  {
+   "file": "wikinews-ko/kowikinews-20261201-pages-articles.xml.bz2",
+   "url": "https://dumps.wikimedia.org/kowikinews/20261201/kowikinews-20261201-pages-articles.xml.bz2",
+   "licence": "CC BY 2.5",
+   "source": "wikinews",
+   "bytes": 1346529,
+   "sha256": "fc7d159f1e938e466ff7af5902a5a67417b51a35ba0dcf17d54193b72c72bdc9"
+  },
+  {
+   "file": "wikisource-ko/kowikisource-20261201-pages-articles.xml.bz2",
+   "url": "https://dumps.wikimedia.org/kowikisource/20261201/kowikisource-20261201-pages-articles.xml.bz2",
+   "licence": "public domain: authors who died 50 or 70 years ago (Wikisource's PD-old-50, PD-old-70)",
+   "source": "books",
+   "bytes": 149586970,
+   "sha256": "a86933b109a409c7ce254f8fa64482b466837b7306bfc0e7c6e958ba0dbfcb0b"
+  },
+  {
+   "file": "wikidata-ko/labels-20261225.tsv",
+   "url": "https://qlever.dev/api/wikidata?query=PREFIX+rdfs%3A+%3Chttp%3A%2F%2Fwww.w3.org%2F2000%2F01%2Frdf-schema%23%3E+SELECT+%3Fs+%3Fl+WHERE+%7B+%3Fs+rdfs%3Alabel+%3Fl+.+FILTER%28LANG%28%3Fl%29+%3D+%22ko%22%29+%7D&action=tsv_export",
+   "licence": "CC0",
+   "source": "names",
+   "bytes": 152513531,
+   "sha256": "9bc553779840fab9fe8d0be9d5aba6ea9df72aa554b634823fd03d4f855d53d6"
+  },
+  {
+   "file": "commonvoice-ko/sentence-collector-5c3af468d1480b984b585c29069efae1315c387c.txt",
+   "url": "https://raw.githubusercontent.com/common-voice/common-voice/5c3af468d1480b984b585c29069efae1315c387c/server/data/ko/sentence-collector.txt",
+   "licence": "CC0",
+   "source": "commonvoice",
+   "bytes": 487527,
+   "sha256": "75be2666283aa11750903644eb0dfae9994ffe1ecbac20fc4e0d607aed5ffd1d"
+  },
+  {
+   "file": "massive-ko/amazon-massive-dataset-1.1.tar.gz",
+   "url": "https://amazon-massive-nlu-dataset.s3.amazonaws.com/amazon-massive-dataset-1.1.tar.gz",
+   "licence": "CC BY 4.0",
+   "source": "massive",
+   "bytes": 40251390,
+   "sha256": "4cba5faa11c71437928e17cb1b9b3d8b8e727e7ea363a3a9a8045e19c0491577"
+  },
+  {
+   "file": "chatbot-ko/ChatbotData-4cf20d13fc46f5037fd1c531cd566e2dd9f72974.csv",
+   "url": "https://raw.githubusercontent.com/songys/Chatbot_data/4cf20d13fc46f5037fd1c531cd566e2dd9f72974/ChatbotData.csv",
+   "licence": "MIT",
+   "source": "chatbot",
+   "bytes": 889842,
+   "sha256": "287eb129695b577321c80ad397bb3c2279164d4ca577874d129fd3db5b30afe2"
+  },
+  {
+   "file": "nsmc-ko/ratings-cc0670e872d4ac27bfe36c87456783004b39ef6c.txt",
+   "url": "https://raw.githubusercontent.com/e9t/nsmc/cc0670e872d4ac27bfe36c87456783004b39ef6c/ratings.txt",
+   "licence": "CC0",
+   "source": "nsmc",
+   "bytes": 19515078,
+   "sha256": "7d1d8e66323eb5a64feb2e299178f58827d8302111c434195dfeef48506e1256"
+  }
+ ],
+ "options": {
+  "w_tatoeba": 3.0,
+  "w_voa": 3.0,
+  "w_globalvoices": 1.0,
+  "w_wikinews": 1.0,
+  "w_books": 1.0,
+  "w_names": 1.0,
+  "w_commonvoice": 2.0,
+  "w_massive": 1.0,
+  "w_chatbot": 4.0,
+  "w_nsmc": 2.0,
+  "voa_every": 4,
+  "bits": "12,15",
+  "load": 0.9,
+  "discount": 0.75,
+  "backoff": -0.8,
+  "min_count": 3,
+  "rank_offset": 3.0,
+  "max_words": 0,
+  "min_word_count": 4,
+  "lambda": -3.2,
+  "max_word_chars": 10,
+  "seg_min_letters": 4,
+  "suffix_cost": -0.7,
+  "stem_min": 2,
+  "prune": 0.5
+ },
+ "stats": {
+  "tatoeba": {
+   "held_out": 364,
+   "letters": 131701,
+   "repeated": 40,
+   "sentences": 11626,
+   "set_aside": 239,
+   "words": 49790
+  },
+  "voa": {
+   "letters": 30538932,
+   "repeated": 50341,
+   "sentences": 656129,
+   "set_aside": 232,
+   "words": 10052810
+  },
+  "globalvoices": {
+   "letters": 369552,
+   "repeated": 119,
+   "sentences": 10475,
+   "set_aside": 235,
+   "words": 124848
+  },
+  "wikinews": {
+   "letters": 374443,
+   "repeated": 1193,
+   "sentences": 8765,
+   "set_aside": 240,
+   "words": 125832
+  },
+  "books": {
+   "letters": 11833245,
+   "repeated": 32250,
+   "sentences": 552307,
+   "set_aside": 231,
+   "words": 4295008
+  },
+  "names": {
+   "letters": 5991270,
+   "repeated": 136068,
+   "sentences": 1005099,
+   "set_aside": 0,
+   "words": 1871139
+  },
+  "commonvoice": {
+   "letters": 137985,
+   "repeated": 9,
+   "sentences": 6204,
+   "set_aside": 253,
+   "words": 48682
+  },
+  "massive": {
+   "letters": 126965,
+   "repeated": 436,
+   "sentences": 10837,
+   "set_aside": 262,
+   "words": 52900
+  },
+  "chatbot": {
+   "letters": 203573,
+   "repeated": 4434,
+   "sentences": 19493,
+   "set_aside": 235,
+   "words": 70710
+  },
+  "nsmc": {
+   "letters": 5041933,
+   "repeated": 12516,
+   "sentences": 264462,
+   "set_aside": 269,
+   "words": 1534164
+  }
+ },
+ "words_kept": 75616,
+ "model_bytes": 405360,
+ "model_sha256": "6ca6d86cae3b27718074de9bb72b27fbdbd152c309401630ce72f4b83ba7fff7",
+ "params": {
+  "lambda": -3.2,
+  "max_word_chars": 10,
+  "seg_min_letters": 4,
+  "rank_offset": 3.0
+ }
+}

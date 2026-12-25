@@ -61,6 +61,8 @@ fn load() -> Vec<Arc<Pack>> {
     builtin!(v, "zh");
     // --- ja ---
     // --- ko ---
+    #[cfg(feature = "ko")]
+    builtin!(v, "ko");
     v
 }
 
