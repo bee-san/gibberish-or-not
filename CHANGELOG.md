@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Tokens of 49 letters are split into words like shorter ones (`MAX_TOKEN_CHARS` is 49, the
+  top of the 30-49 calibration bucket), so unspaced text of exactly 49 letters is accepted
+  in every language; before, it counted as unknown letters and was rejected in Spanish,
+  Russian, Portuguese, Turkish, Polish and French. Han and kana windows stay at 48.
 - Chinese, Japanese and Korean text: a Han, kana or Hangul character counts 3 times when
   the text's scripts are chosen (Japanese with Latin terms gets Japanese candidates);
   Han and kana tokens in spaced text get the unspaced rules; flags, hex, URLs and emails
