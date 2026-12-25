@@ -585,15 +585,25 @@ pub(crate) fn pre_rank(pack: &Pack, lead: &Lead) -> Option<f32> {
             q += u32::from(unigram[sym]);
             scored += 1;
         }
-    } else if lead.ascii && lead.script_mask & !scripts == 0 {
-        // Every lead letter is ASCII in the pack's scripts: one byte-table read per letter
-        let mut prev = usize::MAX;
+    } else {
+        // Every lead letter in the pack's scripts needs no script test; ASCII lead letters
+        // read the byte table. Both flags are the same for the whole loop.
+        let check_script = lead.script_mask & !scripts != 0;
+        let ascii = lead.ascii;
         let mut prev_a = 0usize;
-        for &(c, _, gap) in letters {
+        for &(c, script, gap) in letters {
+            if check_script && script & scripts == 0 {
+                prev = usize::MAX;
+                continue;
+            }
             if gap {
                 prev = usize::MAX;
             }
-            let sym = pack.symbol_ascii(c as u8);
+            let sym = if ascii {
+                pack.symbol_ascii(c as u8)
+            } else {
+                pack.symbol_raw(c)
+            };
             if sym == NONE {
                 foreign += 1;
                 prev = usize::MAX;
@@ -608,51 +618,6 @@ pub(crate) fn pre_rank(pack: &Pack, lead: &Lead) -> Option<f32> {
             scored += 1;
             prev = sym;
             prev_a = sym * alpha;
-        }
-    } else if lead.script_mask & !scripts == 0 {
-        // Every lead letter is in the pack's scripts: no script test per letter
-        for &(c, _, gap) in letters {
-            if gap {
-                prev = usize::MAX;
-            }
-            let sym = pack.symbol_raw(c);
-            if sym == NONE {
-                foreign += 1;
-                prev = usize::MAX;
-                continue;
-            }
-            let sym = sym as usize;
-            q += u32::from(if prev != usize::MAX {
-                bigram[prev * alpha + sym]
-            } else {
-                unigram[sym]
-            });
-            scored += 1;
-            prev = sym;
-        }
-    } else {
-        for &(c, script, gap) in letters {
-            if script & scripts == 0 {
-                prev = usize::MAX;
-                continue;
-            }
-            if gap {
-                prev = usize::MAX;
-            }
-            let sym = pack.symbol_raw(c);
-            if sym == NONE {
-                foreign += 1;
-                prev = usize::MAX;
-                continue;
-            }
-            let sym = sym as usize;
-            q += u32::from(if prev != usize::MAX {
-                bigram[prev * alpha + sym]
-            } else {
-                unigram[sym]
-            });
-            scored += 1;
-            prev = sym;
         }
     }
     if scored + foreign == 0 {
@@ -677,6 +642,25 @@ fn token_ngram(pack: &Pack, word: &str) -> f32 {
             let (order, alpha) = (*order as usize, *alpha as usize);
             let b = pack.data();
             let (mut ctx, mut n, mut q) = ([0usize; 5], 0usize, 0u32);
+            macro_rules! dense_step {
+                ($s:expr) => {{
+                    let s = $s as usize;
+                    let mut idx = 0usize;
+                    for &c in &ctx[..n] {
+                        idx = idx * alpha + c;
+                    }
+                    let idx = idx * alpha + s;
+                    q += u32::from(b[offsets[n + 1] + idx]);
+                    scored += 1;
+                    if n + 1 < order {
+                        ctx[n] = s;
+                        n += 1;
+                    } else {
+                        ctx.copy_within(1..n, 0);
+                        ctx[n - 1] = s;
+                    }
+                }};
+            }
             if ascii {
                 for &byte in word.as_bytes() {
                     if !byte.is_ascii_alphabetic() {
@@ -686,42 +670,14 @@ fn token_ngram(pack: &Pack, word: &str) -> f32 {
                     if s == NONE {
                         return f32::NEG_INFINITY;
                     }
-                    let s = s as usize;
-                    let mut idx = 0usize;
-                    for &c in &ctx[..n] {
-                        idx = idx * alpha + c;
-                    }
-                    let idx = idx * alpha + s;
-                    q += u32::from(b[offsets[n + 1] + idx]);
-                    scored += 1;
-                    if n + 1 < order {
-                        ctx[n] = s;
-                        n += 1;
-                    } else {
-                        ctx.copy_within(1..n, 0);
-                        ctx[n - 1] = s;
-                    }
+                    dense_step!(s);
                 }
             } else {
                 for c in word.chars().filter(|&c| crate::lang::is_alpha(c)) {
                     let Some(s) = pack.symbol(c) else {
                         return f32::NEG_INFINITY;
                     };
-                    let s = s as usize;
-                    let mut idx = 0usize;
-                    for &c in &ctx[..n] {
-                        idx = idx * alpha + c;
-                    }
-                    let idx = idx * alpha + s;
-                    q += u32::from(b[offsets[n + 1] + idx]);
-                    scored += 1;
-                    if n + 1 < order {
-                        ctx[n] = s;
-                        n += 1;
-                    } else {
-                        ctx.copy_within(1..n, 0);
-                        ctx[n - 1] = s;
-                    }
+                    dense_step!(s);
                 }
             }
             sum = -(q as f32) * scale;
@@ -729,30 +685,28 @@ fn token_ngram(pack: &Pack, word: &str) -> f32 {
         Ngrams::Hashed { order, .. } => {
             let order = *order as usize;
             let (mut units, mut n) = ([0u32; 6], 0usize);
+            macro_rules! hashed_step {
+                ($u:expr) => {{
+                    if n + 1 > order {
+                        units.copy_within(1..order, 0);
+                        n = order - 1;
+                    }
+                    units[n] = $u;
+                    n += 1;
+                    sum += pack.hashed(&units[..n]).0;
+                    scored += 1;
+                }};
+            }
             if ascii {
                 for &byte in word.as_bytes() {
                     if !byte.is_ascii_alphabetic() {
                         continue;
                     }
-                    if n + 1 > order {
-                        units.copy_within(1..order, 0);
-                        n = order - 1;
-                    }
-                    units[n] = u32::from(byte.to_ascii_lowercase());
-                    n += 1;
-                    sum += pack.hashed(&units[..n]).0;
-                    scored += 1;
+                    hashed_step!(u32::from(byte.to_ascii_lowercase()));
                 }
             } else {
                 for c in word.chars().filter(|&c| crate::lang::is_alpha(c)) {
-                    if n + 1 > order {
-                        units.copy_within(1..order, 0);
-                        n = order - 1;
-                    }
-                    units[n] = pack.lower(c) as u32;
-                    n += 1;
-                    sum += pack.hashed(&units[..n]).0;
-                    scored += 1;
+                    hashed_step!(pack.lower(c) as u32);
                 }
             }
         }
@@ -1156,39 +1110,35 @@ fn word_evidence(
     };
     // ASCII words (most of them): hash while lower-casing, no copy; only a word that isn't
     // listed needs the normalised buffers for the suffix and segmentation paths
-    let (len, chars) = if word.is_ascii() && !pack.ascii_case_overrides {
+    let ascii = word.is_ascii() && !pack.ascii_case_overrides;
+    let (len, chars, h) = if ascii {
         let n = word.len();
         if n > MAX_TOKEN_CHARS {
             return unknown;
         }
-        let h = fnv1a_lower_ascii(FNV_OFFSET, word.as_bytes());
-        if let Some(lp) = pack.word_logp(mix(h)) {
-            return WordEvidence {
-                logp: lp,
-                known: letters,
-                whole: Some(lp),
-            };
-        }
-        for (i, &b) in word.as_bytes().iter().enumerate() {
-            buf[i] = b.to_ascii_lowercase();
-            bounds[i] = i as u8;
-        }
-        bounds[n] = n as u8;
-        (n, n)
+        (n, n, fnv1a_lower_ascii(FNV_OFFSET, word.as_bytes()))
     } else {
         let r = normalise(pack, word, buf, bounds);
         let Some((len, chars)) = r else {
             return unknown;
         };
-        if let Some(lp) = pack.word_logp(mix(fnv1a(FNV_OFFSET, &buf[..len]))) {
-            return WordEvidence {
-                logp: lp,
-                known: letters,
-                whole: Some(lp),
-            };
-        }
-        (len, chars)
+        (len, chars, fnv1a(FNV_OFFSET, &buf[..len]))
     };
+    if let Some(lp) = pack.word_logp(mix(h)) {
+        return WordEvidence {
+            logp: lp,
+            known: letters,
+            whole: Some(lp),
+        };
+    }
+    if ascii {
+        // Fill the buffers the suffix and segmentation paths read
+        for (i, &b) in word.as_bytes().iter().enumerate() {
+            buf[i] = b.to_ascii_lowercase();
+            bounds[i] = i as u8;
+        }
+        bounds[len] = len as u8;
+    }
     let bytes = &buf[..len];
     if apostrophe {
         // `l'aube` -> `l` + `aube`, `rock'n'roll` -> `rock` + `n` + `roll`

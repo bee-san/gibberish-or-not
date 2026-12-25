@@ -793,6 +793,61 @@ struct CurTok {
     apostrophe: bool,
 }
 
+/// Adds one ASCII letter to the token being built: the ASCII fast path shared by both
+/// tokenizers. Returns the new `last_letter_end` and `last_char`.
+#[inline]
+fn ascii_letter(
+    b: u8,
+    at: usize,
+    cur: &mut Option<CurTok>,
+    a: &mut Analysis<'_>,
+    variety: &mut Variety,
+    periodic: &mut Periodic,
+) -> (usize, char) {
+    let entry = cur.get_or_insert_with(|| CurTok {
+        start: at,
+        letters: 0,
+        script: script::LATIN,
+        case: CaseState::default(),
+        apostrophe: false,
+    });
+    entry.letters = entry.letters.saturating_add(1);
+    // `b < b'a'` is the upper-case half of the alphabet
+    let up = b < b'a';
+    let cs = &mut entry.case;
+    if up {
+        if cs.prev_upper {
+            cs.bad_pairs += 1;
+        }
+        cs.upper += 1;
+    } else {
+        cs.lower += 1;
+    }
+    if cs.upper + cs.lower > 1 && up != cs.last_upper {
+        if cs.run_len == 1 && cs.runs > 0 {
+            cs.short_run = true;
+        }
+        cs.runs += 1;
+        cs.run_len = 0;
+    }
+    cs.run_len += 1;
+    cs.prev_upper = up;
+    cs.last_upper = up;
+    a.script_letters[0] += 1;
+    let folded = b | 0x20;
+    a.cased_letters += 1;
+    let slot = &mut variety.ascii[(folded - b'a') as usize];
+    if *slot == 0 {
+        variety.distinct += 1;
+    }
+    *slot = slot.saturating_add(1);
+    if u32::from(*slot) > variety.top {
+        variety.top = u32::from(*slot);
+    }
+    periodic.letter(folded as char, a.toks.len().min(u16::MAX as usize) as u16);
+    (at + 1, b as char)
+}
+
 /// Splits one non-identifier chunk into word tokens and counts its other characters.
 /// `cjk`: the chunk has a Han, kana or Hangul character.
 #[allow(clippy::too_many_arguments)]
@@ -892,48 +947,7 @@ fn tokenize_chunk(
                         );
                     }
                 }
-                let entry = cur.get_or_insert_with(|| CurTok {
-                    start: at,
-                    letters: 0,
-                    script: script::LATIN,
-                    case: CaseState::default(),
-                    apostrophe: false,
-                });
-                entry.letters = entry.letters.saturating_add(1);
-                let up = b < b'a';
-                let cs = &mut entry.case;
-                if up {
-                    if cs.prev_upper {
-                        cs.bad_pairs += 1;
-                    }
-                    cs.upper += 1;
-                } else {
-                    cs.lower += 1;
-                }
-                if cs.upper + cs.lower > 1 && up != cs.last_upper {
-                    if cs.run_len == 1 && cs.runs > 0 {
-                        cs.short_run = true;
-                    }
-                    cs.runs += 1;
-                    cs.run_len = 0;
-                }
-                cs.run_len += 1;
-                cs.prev_upper = up;
-                cs.last_upper = up;
-                a.script_letters[0] += 1;
-                let folded = b | 0x20;
-                a.cased_letters += 1;
-                let slot = &mut variety.ascii[(folded - b'a') as usize];
-                if *slot == 0 {
-                    variety.distinct += 1;
-                }
-                *slot = slot.saturating_add(1);
-                if u32::from(*slot) > variety.top {
-                    variety.top = u32::from(*slot);
-                }
-                periodic.letter(folded as char, a.toks.len().min(u16::MAX as usize) as u16);
-                last_letter_end = at + 1;
-                last_char = c;
+                (last_letter_end, last_char) = ascii_letter(b, at, &mut cur, a, variety, periodic);
                 i += 1;
                 continue;
             }
@@ -1090,50 +1104,7 @@ fn tokenize_ascii(
         let b = bytes[i];
         let at = start + i;
         if b.is_ascii_alphabetic() {
-            let c = b as char;
-            let entry = cur.get_or_insert_with(|| CurTok {
-                start: at,
-                letters: 0,
-                script: script::LATIN,
-                case: CaseState::default(),
-                apostrophe: false,
-            });
-            entry.letters = entry.letters.saturating_add(1);
-            // Case tracking for ASCII: `b < b'a'` is the upper-case half of the alphabet
-            let up = b < b'a';
-            let cs = &mut entry.case;
-            if up {
-                if cs.prev_upper {
-                    cs.bad_pairs += 1;
-                }
-                cs.upper += 1;
-            } else {
-                cs.lower += 1;
-            }
-            if cs.upper + cs.lower > 1 && up != cs.last_upper {
-                if cs.run_len == 1 && cs.runs > 0 {
-                    cs.short_run = true;
-                }
-                cs.runs += 1;
-                cs.run_len = 0;
-            }
-            cs.run_len += 1;
-            cs.prev_upper = up;
-            cs.last_upper = up;
-            a.script_letters[0] += 1;
-            let folded = b | 0x20;
-            a.cased_letters += 1;
-            let slot = &mut variety.ascii[(folded - b'a') as usize];
-            if *slot == 0 {
-                variety.distinct += 1;
-            }
-            *slot = slot.saturating_add(1);
-            if u32::from(*slot) > variety.top {
-                variety.top = u32::from(*slot);
-            }
-            periodic.letter(folded as char, a.toks.len().min(u16::MAX as usize) as u16);
-            last_letter_end = at + 1;
-            last_char = c;
+            (last_letter_end, last_char) = ascii_letter(b, at, &mut cur, a, variety, periodic);
             i += 1;
             continue;
         }
