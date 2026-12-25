@@ -188,8 +188,8 @@ That runner is about twice as slow as the one the German README used. On it, 14 
 - Very short texts: `été`, `n'a` and `je te` alone are rejected at High.
 - The language of a short text can be wrong while the verdict is right: `RENDEZVOUSAMINUIT` is
   reported as English, `restaurant` as Spanish, `Le flag est flag{…}, bravo !` as German.
-- Space-less text of more than 48 letters isn't split into words (a limit of the library), so an
-  unusual one can be rejected: `SASOEURALECOEURLEGERAUJOURDHUICESTSONANNIVERSAIRE`.
+- Space-less text of more than 49 letters isn't split into words (a limit of the library), so an
+  unusual one can be rejected.
 - Mojibake with few accents still reads as French. All 11 French mojibake samples among dev's
   negatives are rejected, but `OÃ¹ Ãªtes-vous nÃ© ?` scores 0.80.
 - Languages without a pack yet: fr claims 12.2% of Italian, 5.8% of Portuguese, 2.8% of Dutch and

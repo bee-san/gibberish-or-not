@@ -22,7 +22,7 @@ fn french() -> Detector {
 }
 
 /// The letters only, no spaces or punctuation (what classical ciphers leave). The library
-/// doesn't split tokens of more than 48 letters into words, so those rest on their n-grams.
+/// doesn't split tokens of more than 49 letters into words, so those rest on their n-grams.
 fn spaceless(s: &str) -> String {
     s.chars().filter(|c| c.is_alphabetic()).collect()
 }
