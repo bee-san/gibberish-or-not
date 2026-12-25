@@ -11,6 +11,9 @@
 - With many languages of one script, texts of 12 to 19 letters are scored in full by up to 4
   languages (3 before), and candidates are chosen from up to 7 (5 before): short
   texts no longer lose their language because related ones rank above it.
+- Packs with hashed n-grams (Chinese, Japanese, Korean) also use how much better a text reads
+  forwards than backwards, and whether it starts with a closing mark; they can read
+  characters as others (Traditional as Simplified Chinese). The other packs' results don't change.
 
 ## 6.0.0 (unreleased)
 

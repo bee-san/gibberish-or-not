@@ -380,7 +380,7 @@ def word_table(classes, load=0.92, seed=0):
 
 
 def write_model(path, lang, scripts, params, alphabet=None, dense=None, hashed=None, words=None,
-                case_overrides=None, flags=0):
+                case_overrides=None, flags=0, fold=None):
     """Writes model.bin.
 
     * lang: two-letter code; scripts: list of SCRIPT names;
@@ -389,7 +389,9 @@ def write_model(path, lang, scripts, params, alphabet=None, dense=None, hashed=N
     * alphabet + dense: an Alphabet and dense_tables() output (or hashed: (tables, floor)
       from hashed_tables());
     * words: {normalised word: class} from word_classes(), or None;
-    * case_overrides: {upper: lower} applied before Unicode lower-casing (Turkish I -> ı).
+    * case_overrides: {upper: lower} applied before Unicode lower-casing (Turkish I -> ı);
+    * fold: {character: character} within U+4E00..U+9FFF, for n-grams and words alike
+      (Traditional Chinese -> Simplified): the model then only knows the second.
     """
     sections = []
     parm = struct.pack("<fHH", params["lambda"], params["max_word_chars"], params["seg_min_letters"])
@@ -401,6 +403,8 @@ def write_model(path, lang, scripts, params, alphabet=None, dense=None, hashed=N
     sections.append((b"PARM", parm))
     if case_overrides:
         sections.append((b"CASE", b"".join(struct.pack("<II", ord(a), ord(b)) for a, b in sorted(case_overrides.items()))))
+    if fold:
+        sections.append((b"FOLD", b"".join(struct.pack("<HH", ord(a), ord(b)) for a, b in sorted(fold.items()))))
     if alphabet is not None:
         entries = sorted((ord(c), s) for c, s in alphabet.map.items())
         sections.append((b"ALPH", struct.pack("<HH", alphabet.size, len(entries)) + b"".join(struct.pack("<IHH", c, s, 0) for c, s in entries)))

@@ -75,8 +75,12 @@ pub fn unescape(field: &str) -> String {
 }
 
 pub fn load(version: &str, split: &str) -> Result<Vec<Sample>, String> {
-    let path = corpus_dir(version).join(format!("{split}.tsv"));
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    load_file(&corpus_dir(version).join(format!("{split}.tsv")))
+}
+
+/// Samples in the corpus's format (id, language, label, category, source, text).
+pub fn load_file(path: &Path) -> Result<Vec<Sample>, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut out = Vec::new();
     for (n, line) in text.lines().enumerate() {
         if line.is_empty() || line.starts_with('#') {

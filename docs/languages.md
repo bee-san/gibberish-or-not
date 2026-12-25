@@ -68,6 +68,9 @@ build. A pack has:
   model, so that a uniform model of your units scores about 0).
 - **Case overrides** (`CASE`, optional): characters lower-cased before Unicode's rules
   (Turkish `I`→`ı`, `İ`→`i`).
+- **Folded characters** (`FOLD`, optional, `write_model(fold=...)`): Han characters (U+4E00 to
+  U+9FFF) that n-grams and words read as another one, 4 bytes each. With Traditional Chinese
+  read as Simplified, one table serves both.
 - **Alphabet** (`ALPH`) and **dense n-grams** (`NGRM` kind 0), for alphabetic scripts:
   characters map to symbols `0..A`; several characters may share one (fold rare accents
   into their base letter if your alphabet is large); upper case is found by lower-casing.
@@ -79,7 +82,10 @@ build. A pack has:
 - **Hashed n-grams** (`NGRM` kind 1), for large alphabets (Han, kana, Hangul syllables) or
   to fit an order-4 model in the budget: code points as units, per order a table of `2^b`
   u16 slots (8-bit fingerprint, 8-bit quantised log10 P) with a log10 backoff per order;
-  `packlib.hashed_tables` builds them.
+  `packlib.hashed_tables` builds them. The reader only adds the values up, so they needn't be
+  log10 P: with the character's own log10 P taken off (how much likelier it is here than
+  anywhere), rare characters stop counting against a text. A slot takes the first n-gram that
+  is written to it, so offer the best ones first, and more than there are slots.
 - **Words** (`WORD`, optional but recommended): up to ~100k words in 15 frequency classes
   (`log10 P` from -1.0 to -8.0 in half steps), hashed (28-bit fingerprints, two-choice
   8-slot buckets). Normalised as the library looks them up: lower case (with the pack's
@@ -94,7 +100,7 @@ build. A pack has:
 
 `calibration.txt` is written by `gib-bench fit` (don't edit it by hand): the n-gram gate,
 the pre-gate, and per length bucket (characters of the text without identifiers) the
-logistic weights of the 22 features, the five anchors that map the logit to the score, and
+logistic weights of the features, the five anchors that map the logit to the score, and
 the bucket's own n-gram gate.
 
 Every pack that is scored computes the same features as `fit` used, whatever the other
@@ -112,6 +118,12 @@ packs (next section).
   anything without a clear licence. CC BY-SA and unclear sources may be used for
   evaluation only, and never committed except as frozen evaluation sets with their licence
   noted.
+- **More examples for the classifier's weights** (`languages/<code>/fit.tsv`, optional, in the
+  corpus's format): `fit` adds them to the train split. The corpus has 466 to 3,600 train
+  positives per language, few for 24 weights in four length groups. Take them from your training
+  sources, and leave them and the corpus's train positives out of the counts: text that the
+  n-grams have seen scores better than new text, and the weights learn that. The thresholds
+  still come from the dev split alone.
 - **Train on the train split's sources only.** Never fit on the corpus's dev or test
   sources: the Gutenberg books `book_split` puts in dev or test, the Tatoeba contributors
   `packlib.tatoeba_split` puts in dev or test (use `packlib.tatoeba_train_texts`), and any

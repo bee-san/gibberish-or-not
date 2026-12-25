@@ -440,6 +440,13 @@ impl Detector {
         &pack::FEATURES
     }
 
+    /// How many of [`Detector::feature_names`] every calibration has weights for; a pack may
+    /// leave out the ones after them (not a stable API).
+    #[doc(hidden)]
+    pub fn base_features() -> usize {
+        pack::BASE_FEATURES
+    }
+
     /// The packs (not a stable API).
     #[doc(hidden)]
     pub fn packs(&self) -> &[Arc<Pack>] {

@@ -40,7 +40,8 @@ const REFERENCE_RANK_OFFSET: f32 = 1.414_973_3;
 const CJK_WINDOW_CHARS: usize = MAX_TOKEN_CHARS;
 /// Han and kana characters segmented per text (their own budget: a run of them is a whole
 /// sentence, and their words are short, so a lookup per character and word length costs
-/// about what `SEGMENT_BUDGET` letters of an alphabetic script do).
+/// about what `SEGMENT_BUDGET` letters of an alphabetic script do). The characters after it
+/// is spent don't count in the word features: they would make a long text look unknown.
 const CJK_SEGMENT_BUDGET: u32 = 128;
 /// At most this many unknown tokens per text are checked for being one letter off a word.
 const NEAR_MISS_TOKENS: usize = 8;
@@ -104,7 +105,12 @@ pub(crate) struct NgramPass {
     pub scored: u32,
     /// Letters outside the pack's alphabet or scripts.
     pub foreign: u32,
+    /// Hashed packs: the same sum over the first [`DIRECTION_LETTERS`] scored letters only.
+    pub lead_sum: f32,
 }
+
+/// The `forward` feature compares at most this many letters read forwards and backwards.
+const DIRECTION_LETTERS: u32 = 64;
 
 /// The pack's rank offset (see [`NgramPass::rank`]).
 #[inline]
@@ -150,6 +156,7 @@ pub(crate) fn ngram_pass(pack: &Pack, a: &Analysis<'_>) -> Option<NgramPass> {
     // pack's scripts that its alphabet lacks are foreign.
     let mut foreign = 0u32;
     let (mut ng_sum, mut scored) = (0f32, 0u32);
+    let mut lead_sum = 0f32;
     match &pack.ngrams {
         Ngrams::Dense {
             order,
@@ -272,6 +279,9 @@ pub(crate) fn ngram_pass(pack: &Pack, a: &Analysis<'_>) -> Option<NgramPass> {
                         foreign += 1;
                     }
                     ng_sum += lp;
+                    if scored < DIRECTION_LETTERS {
+                        lead_sum += lp;
+                    }
                     scored += 1;
                 }
             }
@@ -285,7 +295,66 @@ pub(crate) fn ngram_pass(pack: &Pack, a: &Analysis<'_>) -> Option<NgramPass> {
         ng_sum,
         scored,
         foreign,
+        lead_sum,
     })
+}
+
+/// How much better the text's first letters fit the pack read forwards than backwards: the
+/// difference of their mean log10 P. Text without spaces or case that a wrong key (or `Reverse`)
+/// leaves in the opposite order has the right characters and many plausible pairs; written
+/// text fits clearly better forwards. 0 for a dense pack.
+fn forward(pack: &Pack, a: &Analysis<'_>, ng: &NgramPass) -> f32 {
+    let Ngrams::Hashed { order, .. } = &pack.ngrams else {
+        return 0.0;
+    };
+    let order = *order as usize;
+    let scripts = pack.scripts();
+    // The letters as `ngram_pass` reads them; 0 where a gap restarts the context
+    const N: usize = DIRECTION_LETTERS as usize;
+    let mut units = [(0u32, false); N];
+    let mut n = 0usize;
+    let mut prev_chunk: Option<u16> = None;
+    'toks: for t in a.toks.iter().filter(|t| t.script & scripts != 0) {
+        let mut gap = prev_chunk.is_some_and(|p| t.chunk > p + 1);
+        prev_chunk = Some(t.chunk);
+        for c in a.text[t.start as usize..t.end as usize].chars() {
+            if !c.is_alphabetic() {
+                continue;
+            }
+            if n == N {
+                break 'toks;
+            }
+            units[n] = (pack.lower(c) as u32, gap);
+            n += 1;
+            gap = false;
+        }
+    }
+    let mut sum = 0f32;
+    let mut context = [0u32; 6];
+    let mut have = 0usize;
+    for &(u, gap) in units[..n].iter().rev() {
+        if have == order {
+            context.copy_within(1..order, 0);
+            have -= 1;
+        }
+        context[have] = u;
+        have += 1;
+        sum += pack.hashed(&context[..have]).0;
+        if gap {
+            have = 0;
+        }
+    }
+    (ng.lead_sum - sum) / n.max(1) as f32
+}
+
+/// Whether the text starts with a mark that only follows text (`。`, `，`, `?`), as reversed
+/// sentences do. Only for hashed packs (0 for a dense one).
+fn leading_mark(pack: &Pack, a: &Analysis<'_>) -> f32 {
+    let first = a.text.trim_start().chars().next();
+    let mark = first.is_some_and(|c| "。，、！？；：.,!?;:".contains(c));
+    f32::from(u8::from(
+        mark && matches!(pack.ngrams, Ngrams::Hashed { .. }),
+    ))
 }
 
 /// Letters a pre-rank looks at, at most.
@@ -467,6 +536,8 @@ pub(crate) fn features_from(
     let mut nbuf = [0u8; 4 * MAX_TOKEN_CHARS];
     let mut nbounds = [0u8; MAX_TOKEN_CHARS + 1];
     let mut cjk_budget = if segment { CJK_SEGMENT_BUDGET } else { 0 };
+    // Han and kana the budget didn't reach: neither known nor unknown
+    let (mut unread, mut unread_tokens) = (0u32, 0u32);
     let (mut unknown_tokens, mut unknown_lower) = (0u32, 0u32);
     // Tokens to check for being one letter off a word, with their own log10 P (or None)
     let mut suspects = [(0usize, f32::NEG_INFINITY); NEAR_MISS_TOKENS];
@@ -494,8 +565,20 @@ pub(crate) fn features_from(
         // Han and kana have no spaces between words, also where a text has spaces (a name
         // `田口 翔太郎` in a sentence): their tokens get the rules and the budget of unspaced text
         let cjk = t.script & (script::HAN | script::KANA) != 0;
+        let mut letters_here = letters_here;
         let w = if cjk && usize::from(t.letters) > CJK_WINDOW_CHARS {
-            cjk_windows(pack, word, &mut cjk_budget)
+            let (w, read) = cjk_windows(pack, word, segment, &mut cjk_budget);
+            unread += letters_here - read.min(letters_here);
+            letters_here = read.min(letters_here);
+            if letters_here == 0 {
+                unread_tokens += 1;
+                continue;
+            }
+            w
+        } else if cjk && segment && letters_here > cjk_budget {
+            unread += letters_here;
+            unread_tokens += 1;
+            continue;
         } else if cjk {
             word_evidence(
                 pack,
@@ -537,8 +620,9 @@ pub(crate) fn features_from(
             n_suspects += 1;
         }
     }
+    let read = (letters - unread.min(letters)).max(1) as f32;
     let mut near_miss = 0u32;
-    if pack.has_words() && (known as f32) >= NEAR_MISS_MIN_COVERAGE * letters as f32 {
+    if pack.has_words() && (known as f32) >= NEAR_MISS_MIN_COVERAGE * read {
         for &(ti, own) in &suspects[..n_suspects] {
             let t = &a.toks[ti];
             if is_near_miss(
@@ -553,8 +637,8 @@ pub(crate) fn features_from(
         }
     }
     let lf = letters as f32;
-    let coverage = known as f32 / lf;
-    let wordscore = wsum / lf;
+    let coverage = known as f32 / read;
+    let wordscore = wsum / read;
     let spaced = if chunks_with_words >= 2 { 1.0 } else { 0.0 };
     let nonspace = a.nonspace.max(1) as f32;
     let odd = if a.cased > 0 {
@@ -585,7 +669,7 @@ pub(crate) fn features_from(
         ngram * (1.0 - spaced),
         coverage * (1.0 - spaced),
         wordscore * (1.0 - spaced),
-        unknown_tokens as f32 / ntoks.max(1) as f32,
+        unknown_tokens as f32 / (ntoks - unread_tokens).max(1) as f32,
         if a.upper_letters > 0 && a.lower_letters > 0 {
             unknown_lower as f32 / lf
         } else {
@@ -598,6 +682,8 @@ pub(crate) fn features_from(
         } else {
             1.0
         },
+        forward(pack, a, ng),
+        leading_mark(pack, a),
     ];
     a.content_chars
 }
@@ -710,7 +796,7 @@ pub(crate) fn word_logp(pack: &Pack, word: &str) -> Option<f32> {
 
 /// Word evidence of a long run of Han or kana, window by window (a window may cut a word:
 /// at most one per window).
-fn cjk_windows(pack: &Pack, word: &str, budget: &mut u32) -> WordEvidence {
+fn cjk_windows(pack: &Pack, word: &str, segment: bool, budget: &mut u32) -> (WordEvidence, u32) {
     let mut buf = [0u8; 4 * MAX_TOKEN_CHARS];
     let mut bounds = [0u8; MAX_TOKEN_CHARS + 1];
     let mut out = WordEvidence {
@@ -718,40 +804,34 @@ fn cjk_windows(pack: &Pack, word: &str, budget: &mut u32) -> WordEvidence {
         known: 0,
         whole: None,
     };
-    let mut start = 0usize;
-    let mut chars = 0usize;
-    for (i, _) in word.char_indices() {
-        if chars == CJK_WINDOW_CHARS {
-            let w = word_evidence(
-                pack,
-                &word[start..i],
-                false,
-                false,
-                budget,
-                None,
-                &mut buf,
-                &mut bounds,
-            );
-            out.logp += w.logp;
-            out.known += w.known;
-            start = i;
-            chars = 0;
+    let mut read = 0u32;
+    let mut rest = word;
+    while !rest.is_empty() {
+        let end = rest
+            .char_indices()
+            .nth(CJK_WINDOW_CHARS)
+            .map_or(rest.len(), |(i, _)| i);
+        let (window, after) = rest.split_at(end);
+        let letters = window.chars().filter(|c| c.is_alphabetic()).count() as u32;
+        if segment && letters > *budget {
+            break;
         }
-        chars += 1;
+        let w = word_evidence(
+            pack,
+            window,
+            false,
+            false,
+            budget,
+            Some(letters),
+            &mut buf,
+            &mut bounds,
+        );
+        out.logp += w.logp;
+        out.known += w.known;
+        read += letters;
+        rest = after;
     }
-    let w = word_evidence(
-        pack,
-        &word[start..],
-        false,
-        false,
-        budget,
-        None,
-        &mut buf,
-        &mut bounds,
-    );
-    out.logp += w.logp;
-    out.known += w.known;
-    out
+    (out, read)
 }
 
 /// What the word model says about one token.

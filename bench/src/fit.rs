@@ -810,6 +810,7 @@ pub fn fit(
     dev_samples: &[Sample],
     targets: Targets,
     l2: f64,
+    sources: &str,
 ) -> Result<FitReport, String> {
     let lang = pack.lang();
     let names = Detector::feature_names();
@@ -821,13 +822,22 @@ pub fn fit(
     cal.push_str("gon-calibration 1\n");
     cal.push_str(&format!("lang {}\n", lang.code()));
     cal.push_str("features");
-    for f in names {
+    // The features after the base ones are 0 for a dense pack: its calibration leaves them out
+    let named = (Detector::base_features()..names.len())
+        .rev()
+        .find(|&j| {
+            tr.iter()
+                .filter_map(|(e, _, _)| e.as_ref())
+                .any(|e| e.x[j] != 0.0)
+        })
+        .map_or(Detector::base_features(), |j| j + 1);
+    for f in &names[..named] {
         cal.push(' ');
         cal.push_str(f);
     }
     cal.push('\n');
     cal.push_str(&format!(
-        "# written by `gib-bench fit --lang {}`: weights from the train split (l2 {l2}), anchors from the dev split, mode {:?} x{}\n",
+        "# written by `gib-bench fit --lang {}`: weights from {sources} (l2 {l2}), anchors from the dev split, mode {:?} x{}\n",
         lang.code(),
         targets.mode,
         targets.scale
@@ -1045,7 +1055,7 @@ pub fn fit(
             "bucket {lo} {}",
             hi.map_or("inf".into(), |h| h.to_string())
         ));
-        for v in &d.w {
+        for v in &d.w[..named] {
             cal.push_str(&format!(" {}", *v as f32));
         }
         cal.push_str(" |");
