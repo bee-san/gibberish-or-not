@@ -821,6 +821,13 @@ fn word_evidence(
             whole: None,
         };
     }
+    if let Some(lp) = with_suffix(pack, bytes, &bounds[..=chars]) {
+        return WordEvidence {
+            logp: lp,
+            known: letters,
+            whole: Some(lp),
+        };
+    }
     let min = if spaced {
         SEGMENT_MIN_LETTERS_SPACED
     } else {
@@ -844,6 +851,22 @@ fn word_evidence(
         }
     }
     unknown
+}
+
+/// The best log10 score of a normalised token as a listed word with one of the pack's
+/// suffixes, if it is one. `bounds`: where each character starts, and the end.
+fn with_suffix(pack: &Pack, token: &[u8], bounds: &[u8]) -> Option<f32> {
+    let suffixes = pack.suffixes.as_ref()?;
+    let chars = bounds.len() - 1;
+    let first = suffixes
+        .min_stem
+        .max(chars.saturating_sub(suffixes.max_chars));
+    (first..chars)
+        .map(|i| token.split_at(usize::from(bounds[i])))
+        .filter(|(_, suffix)| suffixes.contains(suffix))
+        .filter_map(|(stem, _)| pack.word_logp(mix(fnv1a(FNV_OFFSET, stem))))
+        .reduce(f32::max)
+        .map(|lp| lp + suffixes.cost)
 }
 
 /// The best split of a normalised token into known words and unknown letters (each at the

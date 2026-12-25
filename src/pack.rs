@@ -420,6 +420,51 @@ pub struct Pack {
     /// word: most lookups of a word that isn't there (segmentation tries many) stop here,
     /// without reading the table. Built at load time.
     word_filter: Box<[u64]>,
+    /// What may follow a listed word in the same token (Korean particles), if the pack says.
+    pub(crate) suffixes: Option<Suffixes>,
+}
+
+/// The `SUFX` section: a token that isn't in the word list is still a known word when it is
+/// a listed word and one of these (`눈보라가` = `눈보라` + `가`). Korean writes its particles
+/// onto the noun, dozens of them, and no list has room for every pair.
+pub(crate) struct Suffixes {
+    /// Added to the word's log10 P.
+    pub cost: f32,
+    /// The word before the suffix has at least this many characters.
+    pub min_stem: usize,
+    /// The longest suffix, in characters.
+    pub max_chars: usize,
+    /// Their hashes ([`fnv1a`] of the UTF-8 bytes), sorted.
+    hashes: Vec<u64>,
+}
+
+impl Suffixes {
+    fn parse(s: &[u8]) -> Result<Suffixes, PackError> {
+        if s.len() < 8 {
+            return Err(PackError::Truncated("SUFX"));
+        }
+        let text = core::str::from_utf8(&s[8..]).map_err(|_| PackError::Invalid("SUFX"))?;
+        let list = || text.split('\n');
+        let mut hashes: Vec<u64> = list().map(|x| fnv1a(FNV_OFFSET, x.as_bytes())).collect();
+        hashes.sort_unstable();
+        let cost = f32_at(s, 0);
+        let min_stem = usize::from(u16_at(s, 4));
+        if list().any(str::is_empty) || !cost.is_finite() || min_stem == 0 {
+            return Err(PackError::Invalid("SUFX"));
+        }
+        Ok(Suffixes {
+            cost,
+            min_stem,
+            max_chars: list().map(|x| x.chars().count()).max().unwrap_or(0),
+            hashes,
+        })
+    }
+
+    pub(crate) fn contains(&self, suffix: &[u8]) -> bool {
+        self.hashes
+            .binary_search(&fnv1a(FNV_OFFSET, suffix))
+            .is_ok()
+    }
 }
 
 impl fmt::Debug for Pack {
@@ -701,8 +746,11 @@ impl Pack {
             }
         };
 
+        let suffixes = section(b"SUFX")?.map(Suffixes::parse).transpose()?;
+
         let mut pack = Pack {
             lang,
+            suffixes,
             scripts,
             bytes: Bytes::Static(&[]),
             case_overrides,

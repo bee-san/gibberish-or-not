@@ -60,6 +60,8 @@ struct Args {
     write_check: bool,
     /// `fit --mode targets|budget` (default: targets for en, budget otherwise).
     fit_mode: Option<String>,
+    /// `fit --spend-rest`: use the whole false-positive budget (see `fit::spend_rest`).
+    spend_rest: bool,
     /// For latency estimates: this many extra copies of the first pack, under other codes.
     clones: usize,
     synthetic: usize,
@@ -81,6 +83,7 @@ fn parse_args() -> Result<Args, String> {
         write: false,
         write_check: false,
         fit_mode: None,
+        spend_rest: false,
         clones: 0,
         synthetic: 0,
     };
@@ -114,6 +117,7 @@ fn parse_args() -> Result<Args, String> {
             "--write" => a.write = true,
             "--check" => a.write_check = true,
             "--mode" => a.fit_mode = Some(val()?),
+            "--spend-rest" => a.spend_rest = true,
             "--clones" => a.clones = val()?.parse().map_err(|_| "bad --clones")?,
             "--synthetic" => a.synthetic = val()?.parse().map_err(|_| "bad --synthetic")?,
             "--fpr-scale" => a.fpr_scale = val()?.parse().map_err(|_| "bad --fpr-scale")?,
@@ -1221,6 +1225,7 @@ fn cmd_fit(args: &Args) -> Result<(), String> {
         &dev,
         fit::Targets {
             scale: args.fpr_scale,
+            spend_rest: args.spend_rest,
             // English is the base pack: it sets the per-bucket targets every later pack
             // shares; every other pack spends gate 2's budget (docs/languages.md)
             mode: match args.fit_mode.as_deref() {

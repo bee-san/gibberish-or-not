@@ -92,6 +92,15 @@ build. A pack has:
   hashed models). `tests/fixtures/make_hashed_fixture.py` builds a tiny hashed Han pack
   with `packlib`: a worked example of the hashed path.
 
+- **Suffixes** (`SUFX`, optional; `packlib.write_model(suffixes=(cost, min_stem, [...]))`):
+  what a language writes onto the end of a word, for one with more pairs of word and suffix
+  than a list has room for. An unlisted token that is a listed word of at least `min_stem`
+  characters and one of these counts as a known word, at the listed word's log10 P plus
+  `cost`. Korean lists `눈보라` and the particles, and knows `눈보라가`, `눈보라를` and
+  `눈보라에서는`. On its dev split that covered 5.4% of the words, 40% of those not in the list,
+  and 0.7% of the junk's. A free split into listed words (`seg_min_letters` for spaced text)
+  was tried first and lost recall, since the pieces of transposed Korean are words as well.
+
 `calibration.txt` is written by `gib-bench fit` (don't edit it by hand): the n-gram gate,
 the pre-gate, and per length bucket (characters of the text without identifiers) the
 logistic weights of the 22 features, the five anchors that map the logit to the score, and
@@ -224,13 +233,23 @@ its negatives. `fit` prints, per sensitivity, how many new dev false positives t
 makes against the budget, a split-half check of it, and your dev recall. Budget mode also
 writes the gates that keep junk cheap: a `pregate` (below every train and dev positive of
 12 or more letters by 0.3 in pre-rank) and an n-gram gate per length bucket with at least
-20 positives (below its lowest, by 0.3). No train or dev positive of yours is under them,
+40 positives (below its lowest, by 0.3). No train or dev positive of yours is under them,
 by construction.
 
-A bucket with fewer than 20 dev positives (Turkish and Korean have one or none of 100+
-characters) gets its thresholds from the dev positives of its whole weight group, which
-has the same weights. The dev figures say little about such a bucket: check it on texts of
-your own.
+A bucket with fewer than 40 train and dev positives (Turkish and Korean have one or none of
+100+ characters) gets its thresholds from the dev positives of its whole weight group, which
+has the same weights. A weight group (1-9, 10-19, 20-49, 50+ characters) with fewer than 40
+train positives is merged into the one before it: Korean has two of 50+ characters, and the
+weights fitted on two texts rejected half of the long sentences. The dev figures say little
+about such a bucket: check it on texts of your own.
+
+`fit --spend-rest` uses the whole budget. Without it, thresholds stop at the lowest dev
+positive worth its price, often with budget left. That suits a language whose dev positives
+are like the rest of its texts. If yours are easier than the test split's (Korean: only
+Tatoeba in train and dev, Wikipedia too in test), the rest of the budget lowers the thresholds
+where the expected junk rate is lowest, and each one then goes half of the way to the next
+junk text, which costs nothing on dev. `fit`'s split-half figure must stay within the budget
+with it. The option is written into `calibration.txt`.
 
 Build your pack with every pack already on main compiled in, and refit after rebasing
 onto a main that gained a language. `--fpr-scale` multiplies the budget (default 1).

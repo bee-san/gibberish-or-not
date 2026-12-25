@@ -380,7 +380,7 @@ def word_table(classes, load=0.92, seed=0):
 
 
 def write_model(path, lang, scripts, params, alphabet=None, dense=None, hashed=None, words=None,
-                case_overrides=None, flags=0):
+                case_overrides=None, flags=0, suffixes=None):
     """Writes model.bin.
 
     * lang: two-letter code; scripts: list of SCRIPT names;
@@ -389,7 +389,10 @@ def write_model(path, lang, scripts, params, alphabet=None, dense=None, hashed=N
     * alphabet + dense: an Alphabet and dense_tables() output (or hashed: (tables, floor)
       from hashed_tables());
     * words: {normalised word: class} from word_classes(), or None;
-    * case_overrides: {upper: lower} applied before Unicode lower-casing (Turkish I -> ı).
+    * case_overrides: {upper: lower} applied before Unicode lower-casing (Turkish I -> ı);
+    * suffixes: (cost, min_stem, [suffix, ...]): an unlisted token that is a listed word of
+      at least min_stem characters and one of these counts as known, at the word's log10 P
+      plus cost (Korean particles).
     """
     sections = []
     parm = struct.pack("<fHH", params["lambda"], params["max_word_chars"], params["seg_min_letters"])
@@ -419,6 +422,9 @@ def write_model(path, lang, scripts, params, alphabet=None, dense=None, hashed=N
         n_buckets, data = word_table(words)
         head = struct.pack("<II", n_buckets, len(words)) + b"".join(struct.pack("<f", x) for x in CLASS_LOGP)
         sections.append((b"WORD", head + data))
+    if suffixes:
+        cost, min_stem, texts = suffixes
+        sections.append((b"SUFX", struct.pack("<fHH", cost, min_stem, 0) + "\n".join(sorted(set(texts))).encode("utf-8")))
     script_bits = 0
     for s in scripts:
         script_bits |= SCRIPT[s]

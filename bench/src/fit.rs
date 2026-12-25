@@ -16,14 +16,28 @@ use crate::corpus::{Label, Sample};
 /// report's buckets (1-9, 10-19, 20-49, 50-199, 200+).
 pub const BUCKETS: [u32; 11] = [1, 4, 6, 8, 10, 15, 20, 30, 50, 100, 200];
 /// The classifier's weights are fitted per group of buckets (more data per fit), the
-/// anchors per bucket: the first bucket of each group.
+/// anchors per bucket: the first bucket of each group. A group with few positives is merged
+/// into the one before it ([`weight_groups`]).
 pub const WEIGHT_GROUPS: [u32; 4] = [1, 10, 20, 50];
 
-fn group_of(chars: u32) -> usize {
-    WEIGHT_GROUPS
-        .iter()
-        .rposition(|&lo| chars >= lo)
-        .unwrap_or(0)
+/// The group of `groups` (their first buckets) that a text of `chars` characters is in.
+fn group_of(groups: &[u32], chars: u32) -> usize {
+    groups.iter().rposition(|&lo| chars >= lo).unwrap_or(0)
+}
+
+/// [`WEIGHT_GROUPS`], but a group with fewer than [`FEW_POSITIVES`] train positives (their
+/// lengths in characters: `train_pos`) is part of the one before it. Korean has two of 50 or
+/// more characters, and the weights fitted on those rejected half of the long sentences.
+fn weight_groups(train_pos: &[u32]) -> Vec<u32> {
+    let mut groups = WEIGHT_GROUPS.to_vec();
+    for g in (1..groups.len()).rev() {
+        let end = groups.get(g + 1).copied().unwrap_or(u32::MAX);
+        let here = |c: &&u32| (groups[g]..end).contains(*c);
+        if train_pos.iter().filter(here).count() < FEW_POSITIVES {
+            groups.remove(g);
+        }
+    }
+    groups
 }
 
 /// One training example.
@@ -244,11 +258,13 @@ pub const GATE_MARGIN: f32 = 0.3;
 /// such train or dev positive's are rejected before the full n-gram pass (`pregate`).
 pub const PREGATE_MARGIN: f32 = 0.3;
 
-/// In budget mode a length bucket with at least this many train and dev positives gets an
-/// n-gram gate of its own: below its lowest positive, with the margin. Longer texts fit a
-/// language better, so the one gate of all lengths (set by the shortest texts) lets most
-/// junk of 20+ characters through to the word model.
-pub const BUCKET_GATE_MIN: usize = 20;
+/// Fewer positives than this say little about a length: a weight group with fewer in train
+/// is merged ([`weight_groups`]), and in budget mode a length bucket with fewer in train and
+/// dev together has its thresholds set by its whole group's ([`threshold_positives`]) and no
+/// n-gram gate of its own. The others have a gate below their lowest positive, with the
+/// margin: longer texts fit a language better, so the one gate of all lengths (set by the
+/// shortest texts) lets most junk of 20+ characters through to the word model.
+pub const FEW_POSITIVES: usize = 40;
 
 /// How a pack's thresholds are set (docs/languages.md, "Calibration").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -269,6 +285,8 @@ pub enum Mode {
 pub struct Targets {
     pub scale: f64,
     pub mode: Mode,
+    /// Budget mode: lower the thresholds with what is left of the budget ([`spend_rest`]).
+    pub spend_rest: bool,
 }
 
 /// Gate 2 (docs/languages.md): the rise of the shared junk false-positive rate one pack may
@@ -588,15 +606,16 @@ fn detector_others(lang: Lang) -> Detector {
 }
 
 /// The positive logits to set each bucket's thresholds by in budget mode: the bucket's own,
-/// or, with fewer than [`BUCKET_GATE_MIN`], those of its whole weight group (the same
-/// weights, so the same scale). A threshold is put at a positive's logit, so a bucket with a
-/// single one gets that text's logit as its threshold and rejects most others: Turkish has
-/// one dev positive of 100-199 characters, and its pack accepted 24% of such texts.
-fn threshold_positives(pos: &[Vec<f64>]) -> Vec<Vec<f64>> {
-    let group = |b: usize| group_of(BUCKETS[b]);
+/// or, with fewer than [`FEW_POSITIVES`] in train (`train_pos`) and dev, those of its whole
+/// weight group (the same weights, so the same scale). A threshold is put at a positive's
+/// logit, so a bucket with a single one gets that text's logit as its threshold and rejects
+/// most others: Turkish has one dev positive of 100-199 characters, and its pack accepted 24%
+/// of such texts.
+fn threshold_positives(pos: &[Vec<f64>], train_pos: &[usize], groups: &[u32]) -> Vec<Vec<f64>> {
+    let group = |b: usize| group_of(groups, BUCKETS[b]);
     (0..pos.len())
         .map(|b| {
-            if pos[b].len() >= BUCKET_GATE_MIN {
+            if pos[b].len() + train_pos[b] >= FEW_POSITIVES {
                 return pos[b].clone();
             }
             (0..pos.len())
@@ -605,6 +624,61 @@ fn threshold_positives(pos: &[Vec<f64>]) -> Vec<Vec<f64>> {
                 .collect()
         })
         .collect()
+}
+
+/// How far [`spend_rest`] lowers a threshold at a time (logit).
+const REST_STEP: f64 = 0.05;
+
+/// `--spend-rest`: thresholds lowered further than [`allocate_with`] put them. It stops at
+/// the lowest dev positive worth its price, with the budget often not used up. That is as low
+/// as a language needs whose dev positives are like the rest of its texts. Korean's are
+/// easier (short Tatoeba sentences; its test split has Wikipedia's as well), so
+///
+/// 1. the rest of the budget lowers the thresholds, always where the expected junk rate is
+///    lowest, within the caps;
+/// 2. each goes half of the way that is left to the next junk text, which adds no false
+///    positive on dev;
+/// 3. a bucket with too few negatives for the tail model takes the threshold of the bucket
+///    before it, if that is lower and lets no more junk in.
+fn spend_rest(
+    thresholds: &[f64],
+    buckets: &[(Vec<f64>, Vec<f64>)],
+    budget: f64,
+    caps: &[f64],
+) -> Vec<f64> {
+    let mut t = thresholds.to_vec();
+    let modelled = |b: usize| buckets[b].1.len() > TAIL_SAMPLES + 1;
+    let price = |b: usize, t: f64| cost(&buckets[b].1, t, true);
+    let below = |b: usize, t: f64| buckets[b].1.partition_point(|&z| z < t);
+    let seen = |b: usize, t: f64| buckets[b].1.len() - below(b, t);
+    let mut spent: f64 = t.iter().enumerate().map(|(b, &t)| price(b, t)).sum();
+    loop {
+        let next = (0..t.len())
+            .filter(|&b| modelled(b))
+            .filter_map(|b| {
+                let lower = t[b] - REST_STEP;
+                let after = price(b, lower);
+                let more = after - price(b, t[b]);
+                let capped = seen(b, lower) > seen(b, t[b]) && seen(b, lower) as f64 > caps[b];
+                let rate = after / buckets[b].1.len() as f64;
+                (!capped && spent + more <= budget).then_some((b, more, rate))
+            })
+            .min_by(|x, y| x.2.total_cmp(&y.2));
+        let Some((b, more, _)) = next else { break };
+        spent += more;
+        t[b] -= REST_STEP;
+    }
+    for b in (0..t.len()).filter(|&b| modelled(b)) {
+        if let Some(&junk) = below(b, t[b]).checked_sub(1).map(|n| &buckets[b].1[n]) {
+            t[b] = (t[b] + junk) / 2.0;
+        }
+    }
+    for b in 1..t.len() {
+        if !modelled(b) && t[b - 1] < t[b] && seen(b, t[b - 1]) == seen(b, t[b]) {
+            t[b] = t[b - 1];
+        }
+    }
+    t
 }
 
 /// Mode::Budget: per sensitivity, gate 2's allowance of new false positives on dev
@@ -620,6 +694,7 @@ fn budget_thresholds(
     dev_samples: &[Sample],
     dv: &[(Option<Example>, bool, bool)],
     dev: &[Dev],
+    groups: &[u32],
     targets: Targets,
     thresholds: &mut [[f64; 3]],
     lines: &mut Vec<String>,
@@ -645,7 +720,16 @@ fn budget_thresholds(
         bucket_neg[bucket_of(s.chars() as u32)] += 1;
     }
     let own_pos: Vec<Vec<f64>> = dev.iter().map(|d| d.pos.clone()).collect();
-    let positives = threshold_positives(&own_pos);
+    let train_pos: Vec<usize> = dev.iter().map(|d| d.train_pos).collect();
+    let positives = threshold_positives(&own_pos, &train_pos, groups);
+    let allocate = |pairs: &[(Vec<f64>, Vec<f64>)], budget: f64, caps: &[f64]| {
+        let t = allocate_with(pairs, budget, Some(caps), true);
+        if targets.spend_rest {
+            spend_rest(&t, pairs, budget, caps)
+        } else {
+            t
+        }
+    };
     for i in 0..3 {
         let budget = GATE2_RISE[i] * n_all as f64 * targets.scale;
         // Per bucket: positives, and the negatives not already taken by the other packs
@@ -671,7 +755,7 @@ fn budget_thresholds(
                     * bucket_neg[b] as f64,
             );
         }
-        let t = allocate_with(&pairs, budget, Some(&caps), true);
+        let t = allocate(&pairs, budget, &caps);
         let mut new_fp = 0usize;
         for (b, tb) in t.iter().enumerate() {
             thresholds[b][i] = *tb;
@@ -689,12 +773,8 @@ fn budget_thresholds(
                     )
                 })
                 .collect();
-            let th = allocate_with(
-                &halves,
-                budget / 2.0,
-                Some(&caps.iter().map(|c| c / 2.0).collect::<Vec<_>>()),
-                true,
-            );
+            let half_caps: Vec<f64> = caps.iter().map(|c| c / 2.0).collect();
+            let th = allocate(&halves, budget / 2.0, &half_caps);
             for (b, tb) in th.iter().enumerate() {
                 half_fp += pairs[b]
                     .1
@@ -721,7 +801,7 @@ fn budget_thresholds(
 
 /// Budget mode's extra gates, from the train and dev positives (`examples`), given the
 /// calibration's gate: the pre-gate (below every positive of 12+ letters' pre-rank, by
-/// [`PREGATE_MARGIN`]), and a gate per length bucket with [`BUCKET_GATE_MIN`] positives
+/// [`PREGATE_MARGIN`]), and a gate per length bucket with [`FEW_POSITIVES`] positives
 /// (below its lowest positive's rank, by [`GATE_MARGIN`]; `-inf` where that isn't above
 /// `gate`).
 pub fn budget_gates(
@@ -741,7 +821,7 @@ pub fn budget_gates(
                 .filter(|e| bucket_of(e.chars) == b)
                 .map(|e| e.rank)
                 .collect();
-            if ranks.len() < BUCKET_GATE_MIN {
+            if ranks.len() < FEW_POSITIVES {
                 return f32::NEG_INFINITY;
             }
             let low = ranks.iter().copied().fold(f32::INFINITY, f32::min) - GATE_MARGIN;
@@ -756,7 +836,7 @@ pub fn budget_gates(
         .filter(|e| e.pre.is_finite())
         .map(|e| e.pre)
         .collect();
-    let pregate = if long_pre.len() >= BUCKET_GATE_MIN {
+    let pregate = if long_pre.len() >= FEW_POSITIVES {
         long_pre.iter().copied().fold(f32::INFINITY, f32::min) - PREGATE_MARGIN
     } else {
         f32::NEG_INFINITY
@@ -827,10 +907,11 @@ pub fn fit(
     }
     cal.push('\n');
     cal.push_str(&format!(
-        "# written by `gib-bench fit --lang {}`: weights from the train split (l2 {l2}), anchors from the dev split, mode {:?} x{}\n",
+        "# written by `gib-bench fit --lang {}`: weights from the train split (l2 {l2}), anchors from the dev split, mode {:?} x{}{}\n",
         lang.code(),
         targets.mode,
-        targets.scale
+        targets.scale,
+        if targets.spend_rest { " spend-rest" } else { "" }
     ));
     // The gate: below every train and dev positive's rank, with a margin
     let gate = base_gate(&tr, &dv);
@@ -870,15 +951,22 @@ pub fn fit(
             "bucket gates: reject {more} more dev negatives without the word model"
         ));
     }
+    let train_pos: Vec<u32> = tr
+        .iter()
+        .filter_map(|(e, _, _)| e.as_ref())
+        .filter(|e| e.y)
+        .map(|e| e.chars)
+        .collect();
+    let groups = weight_groups(&train_pos);
     // Pass 1: weights per group of buckets, and every bucket's dev logits
     let mut dev: Vec<Dev> = Vec::new();
     for (b, &lo) in BUCKETS.iter().enumerate() {
         let in_b = |e: &Example| bucket_of(e.chars) == b;
-        let group = group_of(lo);
+        let group = group_of(&groups, lo);
         let train_g: Vec<&Example> = tr
             .iter()
             .filter_map(|(e, _, _)| e.as_ref())
-            .filter(|e| group_of(e.chars) == group)
+            .filter(|e| group_of(&groups, e.chars) == group)
             .collect();
         let w = if train_g.is_empty() {
             vec![0.0; names.len()]
@@ -959,6 +1047,7 @@ pub fn fit(
                 dev_samples,
                 &dv,
                 &dev,
+                &groups,
                 targets,
                 &mut thresholds,
                 &mut lines,
@@ -1095,15 +1184,54 @@ mod tests {
     fn a_bucket_with_few_positives_uses_those_of_its_weight_group() {
         let mut pos = vec![Vec::new(); BUCKETS.len()];
         let at = |lo: u32| BUCKETS.iter().position(|&b| b == lo).unwrap();
-        pos[at(30)] = vec![1.0; BUCKET_GATE_MIN];
-        pos[at(50)] = vec![3.0; BUCKET_GATE_MIN];
+        pos[at(30)] = vec![1.0; FEW_POSITIVES];
+        pos[at(50)] = vec![3.0; FEW_POSITIVES];
         pos[at(100)] = vec![13.0];
-        let t = threshold_positives(&pos);
+        let t = threshold_positives(&pos, &[0; BUCKETS.len()], &WEIGHT_GROUPS);
         assert_eq!(t[at(30)], pos[at(30)]);
         assert_eq!(t[at(50)], pos[at(50)]);
-        assert_eq!(t[at(100)].len(), BUCKET_GATE_MIN + 1);
+        assert_eq!(t[at(100)].len(), FEW_POSITIVES + 1);
         assert!(t[at(100)].contains(&3.0) && !t[at(100)].contains(&1.0));
         assert_eq!(t[at(200)], t[at(100)]);
+        // Enough positives in train and dev together
+        let mut train_pos = [0; BUCKETS.len()];
+        train_pos[at(100)] = FEW_POSITIVES - 1;
+        let t = threshold_positives(&pos, &train_pos, &WEIGHT_GROUPS);
+        assert_eq!(t[at(100)], pos[at(100)]);
+    }
+
+    #[test]
+    fn groups_with_few_train_positives_are_merged() {
+        let many = |chars: u32| vec![chars; FEW_POSITIVES];
+        let all = [many(5), many(12), many(25), many(150)].concat();
+        assert_eq!(weight_groups(&all), WEIGHT_GROUPS);
+        let korean = [many(5), many(12), many(25), vec![60, 300]].concat();
+        assert_eq!(weight_groups(&korean), [1, 10, 20]);
+        // 20-49 has too few and goes to 10-19; 50+ stays
+        let gap = [many(5), many(12), vec![25], many(150)].concat();
+        assert_eq!(weight_groups(&gap), [1, 10, 50]);
+        assert_eq!(weight_groups(&[]), [1]);
+    }
+
+    #[test]
+    fn the_rest_of_the_budget_lowers_the_thresholds() {
+        let buckets = vec![
+            (vec![9.0], many_negatives()),
+            // Too few negatives for the tail model
+            (vec![9.0], vec![-8.0, -7.0]),
+        ];
+        let first = allocate_with(&buckets, 2.0, Some(&[2.0, 2.0]), true);
+        assert!(first.iter().all(|&t| t > 8.9));
+        let t = spend_rest(&first, &buckets, 2.0, &[2.0, 2.0]);
+        assert!(t[0] < 1.0, "{t:?}");
+        assert_eq!(t[1], t[0]);
+        assert!(buckets[0].1.iter().all(|&z| z < t[0]), "no junk accepted");
+        // No budget left: half of the gap to the highest junk (-0.1)
+        let none = spend_rest(&first, &buckets, 0.0, &[2.0, 2.0]);
+        assert!((none[0] - (first[0] - 0.1) / 2.0).abs() < 1e-9, "{none:?}");
+        // The cap holds
+        let capped = spend_rest(&first, &buckets, 50.0, &[3.0, 3.0]);
+        assert_eq!(buckets[0].1.iter().filter(|&&z| z >= capped[0]).count(), 3);
     }
 
     #[test]

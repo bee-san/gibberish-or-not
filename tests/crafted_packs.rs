@@ -56,6 +56,76 @@ fn word_bucket_count_that_wraps_on_32_bit() {
     assert!(Pack::from_parts(&model, &cal).is_err());
 }
 
+/// `model` with one more section, as `packlib.write_model` lays them out.
+fn with_section(model: &[u8], tag: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    let n = u16::from_le_bytes([model[10], model[11]]) as usize;
+    let table = 16 + 12 * n;
+    let start = table.next_multiple_of(8);
+    let new_start = (table + 12).next_multiple_of(8);
+    let mut out = model[..table].to_vec();
+    out[10..12].copy_from_slice(&(n as u16 + 1).to_le_bytes());
+    for i in 0..n {
+        let at = 16 + 12 * i + 4;
+        let off = u32::from_le_bytes(out[at..at + 4].try_into().unwrap()) as usize;
+        let moved = (off - start + new_start) as u32;
+        out[at..at + 4].copy_from_slice(&moved.to_le_bytes());
+    }
+    let end = new_start + model.len() - start;
+    out.extend_from_slice(tag);
+    out.extend_from_slice(&(end as u32).to_le_bytes());
+    out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    out.resize(new_start, 0);
+    out.extend_from_slice(&model[start..]);
+    out.extend_from_slice(body);
+    out
+}
+
+fn suffixes(cost: f32, min_stem: u16, list: &str) -> Vec<u8> {
+    let mut body = cost.to_le_bytes().to_vec();
+    body.extend_from_slice(&min_stem.to_le_bytes());
+    body.extend_from_slice(&[0, 0]);
+    body.extend_from_slice(list.as_bytes());
+    body
+}
+
+/// A listed word with one of the pack's suffixes is a known word.
+#[test]
+fn words_with_suffixes() {
+    let (model, cal) = parts(&english_blob());
+    let load = |body: &[u8]| Pack::from_parts(&with_section(&model, b"SUFX", body), &cal);
+    // `coverage`, the share of the letters in known words
+    let coverage = |pack: Pack, text: &str| {
+        let d = Detector::empty().with_pack(pack);
+        d.features(text)[0].1[2]
+    };
+    let plain = || Pack::from_parts(&model, &cal).unwrap();
+    let suffixed = || load(&suffixes(-1.0, 3, "qa\nqazu")).unwrap();
+    for (text, before, after) in [
+        ("the windowqa is open", 0.5, 1.0),
+        ("the WindowQAZU is open", 0.43, 1.0),
+        // Not a suffix, not a word before it, a word that is too short
+        ("the windowqaz is open", 0.48, 0.48),
+        ("the wxndowqa is open", 0.5, 0.5),
+        ("the inqa is open", 0.7, 0.7),
+    ] {
+        let (b, a) = (coverage(plain(), text), coverage(suffixed(), text));
+        assert!((b - before).abs() < 0.12 && b < 0.9, "{text:?}: {b}");
+        assert!(
+            (a - after).abs() < 0.12 && (a > 0.9) == (after > 0.9),
+            "{text:?}: {a}"
+        );
+    }
+    // Damaged sections are errors
+    assert!(load(b"").is_err());
+    assert!(load(&suffixes(-1.0, 3, "")).is_err());
+    assert!(load(&suffixes(-1.0, 3, "qa\n")).is_err());
+    assert!(load(&suffixes(-1.0, 0, "qa")).is_err());
+    assert!(load(&suffixes(f32::NAN, 3, "qa")).is_err());
+    let mut not_text = suffixes(-1.0, 3, "qa");
+    not_text.push(0xFF);
+    assert!(load(&not_text).is_err());
+}
+
 #[test]
 fn section_offset_plus_length_that_overflows() {
     let (mut model, cal) = parts(&english_blob());
