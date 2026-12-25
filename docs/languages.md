@@ -256,9 +256,9 @@ your own.
 positive worth its price, often with budget left. That suits a language whose dev positives
 are like the rest of its texts. If yours are easier than the test split's (Korean: only
 Tatoeba in train and dev, Wikipedia too in test), the rest of the budget lowers the thresholds
-where the expected junk rate is lowest, and each one then goes half of the way to the next
-junk text, which costs nothing on dev. `fit`'s split-half figure must stay within the budget
-with it. The option is written into `calibration.txt`.
+where the expected junk rate is lowest, and each one then goes part of the way to the next junk
+text, which costs nothing on dev: up to 90%, as far as `fit`'s split-half figure stays within the
+budget. The option is written into `calibration.txt`.
 
 Build your pack with every pack already on main compiled in, and refit after rebasing
 onto a main that gained a language. `--fpr-scale` multiplies the budget (default 1).
