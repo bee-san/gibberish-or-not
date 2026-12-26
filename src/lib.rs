@@ -105,6 +105,20 @@ const ALL_PACKS_BELOW_LETTERS: u32 = 12;
 /// window cut the shared dev false positives at High by a quarter for 0.1 point of
 /// Spanish recall).
 const RANK_WINDOW: f32 = 0.3;
+/// See [`language_of`]. Chosen on the train split (docs/design.md, "Which language").
+const LANGUAGE_WINDOW: f32 = 0.1;
+const LANGUAGE_WORDS_WEIGHT: f32 = 0.8;
+const LANGUAGE_MIN_SCORE: f32 = 0.75;
+/// How much better the words must fit another language when the text is one word: words like
+/// `computer` are in the lists of many languages.
+const LANGUAGE_ONE_WORD_LEAD: f32 = 0.1;
+/// See [`Detector::other_script_is_junk`]: the words, letters and share of the letters
+/// (one in ...) that another script must have in a text to be asked about. Han, kana and
+/// Hangul characters count as in [`text::Analysis::weighted_letters`], and a run of Han and
+/// kana can be any number of words.
+const OTHER_SCRIPT_WORDS: usize = 2;
+const OTHER_SCRIPT_LETTERS: u32 = 6;
+const OTHER_SCRIPT_SHARE: u32 = 5;
 
 /// How readily text is accepted as language. `Low` is the strictest level and `High` the
 /// most lenient (as in 5.x; see [PR #9](https://github.com/bee-san/gibberish-or-not/pull/9)).
@@ -212,10 +226,83 @@ impl<T: Copy, const N: usize> InlineVec<T, N> {
             self.len = self.spill.len();
         }
     }
+
+    /// Keeps the first `n` items.
+    fn truncate(&mut self, n: usize) {
+        self.spill.truncate(n);
+        self.len = self.len.min(n);
+    }
 }
 
 /// How many packs of one script are ranked inline before spilling to the heap.
 const INLINE_PACKS: usize = 16;
+
+/// A pack that may be the text's language.
+#[derive(Clone, Copy)]
+struct Candidate<'p> {
+    pack: &'p Pack,
+    ngrams: model::NgramPass,
+    rank: f32,
+    /// How well the text fits the language by rank and words ([`Candidate::evidence_of`]):
+    /// NaN until the pack is scored.
+    evidence: f32,
+}
+
+impl<'p> Candidate<'p> {
+    #[inline]
+    fn new(pack: &'p Pack, ngrams: model::NgramPass) -> Candidate<'p> {
+        Candidate {
+            pack,
+            ngrams,
+            rank: ngrams.rank(pack),
+            evidence: f32::NAN,
+        }
+    }
+
+    /// Whether the text's rank is below the pack's gate.
+    #[inline]
+    fn gated(&self, a: &text::Analysis<'_>) -> bool {
+        self.rank < self.pack.calibration.gate_for(a.content_chars)
+    }
+
+    /// The rank and the word score together, for a pack with the verdict `s`; minus infinity
+    /// if it wouldn't call the text its language.
+    #[inline]
+    fn evidence_of(&self, s: model::Scored) -> f32 {
+        if s.score >= LANGUAGE_MIN_SCORE {
+            self.rank + LANGUAGE_WORDS_WEIGHT * s.words
+        } else {
+            f32::NEG_INFINITY
+        }
+    }
+}
+
+/// The language of an accepted text: of the candidates that rank within [`LANGUAGE_WINDOW`]
+/// of the one that accepted it (`at`) and score [`LANGUAGE_MIN_SCORE`] or more too, the one
+/// with the best rank and word score together. The rank alone settles the verdict, and
+/// related languages often rank level: the words tell them apart (`gentil de m'inviter`
+/// ranks the same in French and Portuguese, and is all French words).
+fn language_of(a: &text::Analysis<'_>, candidates: &[Candidate<'_>], at: usize) -> Lang {
+    let top = &candidates[at];
+    let mut best = (top.evidence, top.pack.lang());
+    if a.toks.len() == 1 {
+        best.0 += LANGUAGE_ONE_WORD_LEAD;
+    }
+    for (i, c) in candidates.iter().enumerate() {
+        if i == at || c.rank < top.rank - LANGUAGE_WINDOW || c.gated(a) {
+            continue;
+        }
+        let evidence = if c.evidence.is_nan() {
+            c.evidence_of(model::score_from(c.pack, a, &c.ngrams, true))
+        } else {
+            c.evidence
+        };
+        if evidence > best.0 {
+            best = (evidence, c.pack.lang());
+        }
+    }
+    best.1
+}
 
 /// A configured detector: which languages, and how strict.
 ///
@@ -296,6 +383,13 @@ impl Detector {
     /// most frequently, if one does. For callers with word rules of their own (Ciphey's
     /// checks of split words and flag contents).
     pub fn word_language(&self, word: &str) -> Option<Lang> {
+        let folded;
+        let word = if text::has_half_width(word) {
+            folded = text::fold_half_width(word);
+            &folded
+        } else {
+            word
+        };
         self.packs
             .iter()
             .filter_map(|p| model::word_logp(p, word).map(|lp| (lp, p.lang())))
@@ -310,8 +404,11 @@ impl Detector {
 
     /// The best score and its language, whatever the sensitivity.
     pub(crate) fn best(&self, text: &str) -> (f32, Option<Lang>) {
-        let a = text::analyze(text);
-        if model::vetoed(&a) {
+        text::analyzed(text, |a| self.best_of(a))
+    }
+
+    fn best_of(&self, a: &text::Analysis<'_>) -> (f32, Option<Lang>) {
+        if model::vetoed(a) || self.other_script_is_junk(a) {
             return (0.0, None);
         }
         let main = a.main_scripts();
@@ -339,7 +436,7 @@ impl Detector {
             let group = groups.trailing_zeros() as u8;
             groups &= groups - 1;
             let in_group = |p: &Pack| p.scripts() & main != 0 && group_of(p) == group;
-            if let Some((score, margin, lang)) = self.best_in(&a, long, stop, in_group) {
+            if let Some((score, margin, lang)) = self.best_in(a, long, stop, in_group) {
                 if best.is_none_or(|(s0, m0, _)| (score, margin) > (s0, m0)) {
                     best = Some((score, margin, lang));
                 }
@@ -351,10 +448,58 @@ impl Detector {
         best.map_or((0.0, None), |(score, _, lang)| (score, Some(lang)))
     }
 
+    /// Whether a text in two scripts has words in the lesser one that no pack of that script
+    /// can place. Words of another script are neutral for a pack, as a foreign name in a
+    /// sentence should be, so without this a Latin pack accepts `Рлнхс ри As she did` for its
+    /// English half, although the Russian pack is there to say that the rest isn't Russian.
+    /// Only when they are [`OTHER_SCRIPT_WORDS`] words or more and a good part of the text: a
+    /// name or a quoted word says little about its language. Not for Latin letters, whose
+    /// abbreviations and brand names are at home in every script (`SQLとHTMLとCSSを勉強中`), and
+    /// not when a word has letters that the packs' alphabets lack: it is another language
+    /// (`Київ, Україна`).
+    fn other_script_is_junk(&self, a: &text::Analysis<'_>) -> bool {
+        if a.script_letters.iter().filter(|&&n| n > 0).count() < 2 {
+            return false;
+        }
+        let total = a.weighted_letters(u8::MAX);
+        // Han and kana are written together
+        [
+            lang::script::CYRILLIC,
+            lang::script::GREEK,
+            lang::script::HAN | lang::script::KANA,
+            lang::script::HANGUL,
+        ]
+        .into_iter()
+        .any(|scripts| {
+            let n = a.weighted_letters(scripts);
+            if n < OTHER_SCRIPT_LETTERS || n * OTHER_SCRIPT_SHARE < total || n == total {
+                return false;
+            }
+            let words = a.toks.iter().filter(|t| t.script & scripts != 0).count();
+            if words < OTHER_SCRIPT_WORDS && scripts & lang::script::HAN == 0 {
+                return false;
+            }
+            let mut asked = false;
+            for p in self.packs.iter().filter(|p| p.scripts() & scripts != 0) {
+                let Some(ng) = model::ngram_pass(p, a) else {
+                    continue;
+                };
+                if ng.rank(p) >= p.calibration.gate_for(ng.letters)
+                    || (ng.foreign > 0 && !p.is_hashed())
+                {
+                    return false;
+                }
+                asked = true;
+            }
+            asked
+        })
+    }
+
     /// The best (score, margin, language) among the packs `in_group` accepts, one script's
     /// packs: pre-rank and pre-gate (texts of 12+ letters), the full n-gram pass of the best,
     /// then candidates in rank order until one scores `stop`, or, of a long text, one scores
-    /// under CONTINUE_MIN or is gated (docs/design.md, "Many languages").
+    /// under CONTINUE_MIN or is gated (docs/design.md, "Many languages"). The language of an
+    /// accepted text is [`language_of`] the candidates'.
     fn best_in(
         &self,
         a: &text::Analysis<'_>,
@@ -370,8 +515,12 @@ impl Detector {
             n_group += 1;
             any_pregate |= p.calibration.pregate.is_finite();
         }
-        let mut candidates: InlineVec<(&Pack, model::NgramPass, f32), INLINE_PACKS> =
-            InlineVec::new((self.packs[0].as_ref(), model::NgramPass::EMPTY, 0.0));
+        let mut candidates: InlineVec<Candidate<'_>, INLINE_PACKS> = InlineVec::new(Candidate {
+            pack: self.packs[0].as_ref(),
+            ngrams: model::NgramPass::EMPTY,
+            rank: 0.0,
+            evidence: 0.0,
+        });
         if long && (n_group > PRE_MIN || any_pregate) {
             let mut packs: InlineVec<(&Pack, f32), INLINE_PACKS> =
                 InlineVec::new((self.packs[0].as_ref(), f32::INFINITY));
@@ -406,39 +555,35 @@ impl Detector {
             // TOP_K_SHORT) within RANK_WINDOW of the best are looked at; texts under
             // ALL_PACKS_BELOW_LETTERS get all (their ranks are noisy, and they are cheap).
             for &(p, _) in packs.as_slice() {
-                let ng = model::ngram_pass(p, a);
-                if let Some(ng) = ng {
-                    let rank = ng.rank(p);
-                    candidates.push((p, ng, rank));
+                if let Some(ngrams) = model::ngram_pass(p, a) {
+                    candidates.push(Candidate::new(p, ngrams));
                 }
             }
         } else {
             for p in self.packs.iter().filter(|p| in_group(p)) {
-                let ng = model::ngram_pass(p, a);
-                if let Some(ng) = ng {
-                    let rank = ng.rank(p);
-                    candidates.push((&**p, ng, rank));
+                if let Some(ngrams) = model::ngram_pass(p, a) {
+                    candidates.push(Candidate::new(p, ngrams));
                 }
             }
         }
         candidates
             .as_mut_slice()
-            .sort_by(|x, y| y.2.total_cmp(&x.2));
+            .sort_by(|x, y| y.rank.total_cmp(&x.rank));
         if long && candidates.len > 1 {
-            let n = if a.letters < SHORT_LETTERS {
+            candidates.truncate(if a.letters < SHORT_LETTERS {
                 TOP_K_SHORT
             } else {
                 TOP_K
-            };
-            candidates.len = candidates.len.min(n);
-            let top = candidates.as_slice()[0].2;
-            candidates.retain(|c| c.2 >= top - RANK_WINDOW);
+            });
+            let top = candidates.as_slice()[0].rank;
+            candidates.retain(|c| c.rank >= top - RANK_WINDOW);
         }
-        let mut best: Option<(f32, f32, Lang)> = None;
-        for (pack, ng, rank) in candidates.as_slice() {
+        let candidates = candidates.as_mut_slice();
+        let mut best: Option<(usize, model::Scored)> = None;
+        for (i, c) in candidates.iter_mut().enumerate() {
             // A pack whose gate the text's rank is below scores 0: of a long text it settles
             // this script (the packs after it fit the text worse); a short one goes on
-            if *rank < pack.calibration.gate_for(a.content_chars) {
+            if c.gated(a) {
                 if long {
                     break;
                 }
@@ -446,19 +591,24 @@ impl Detector {
             }
             // Every candidate is scored as `features` (and so `gib-bench fit`) scores it:
             // a calibration only holds for features computed the same way
-            let s = model::score_from(pack, a, ng, true);
-            let better = match best {
-                None => true,
-                Some((score, margin, _)) => (s.score, s.margin) > (score, margin),
-            };
-            if better {
-                best = Some((s.score, s.margin, pack.lang()));
+            let s = model::score_from(c.pack, a, &c.ngrams, true);
+            c.evidence = c.evidence_of(s);
+            if best.is_none_or(|(_, b)| (s.score, s.margin) > (b.score, b.margin)) {
+                best = Some((i, s));
             }
             if s.score >= stop || (long && s.score < CONTINUE_MIN) {
                 break;
             }
         }
-        best
+        best.map(|(i, s)| {
+            // Below LANGUAGE_MIN_SCORE no other candidate scored that much either
+            let lang = if s.score >= LANGUAGE_MIN_SCORE {
+                language_of(a, candidates, i)
+            } else {
+                candidates[i].pack.lang()
+            };
+            (s.score, s.margin, lang)
+        })
     }
 
     /// The classifier features of `text` for each language that applies, its length without
@@ -467,18 +617,21 @@ impl Detector {
     /// (for `gib-bench fit`; not a stable API). Gates are not applied.
     #[doc(hidden)]
     pub fn features(&self, text: &str) -> Vec<(Lang, Vec<f32>, u32, f32, f32)> {
-        let a = text::analyze(text);
+        text::analyzed(text, |a| self.features_of(a))
+    }
+
+    fn features_of(&self, a: &text::Analysis<'_>) -> Vec<(Lang, Vec<f32>, u32, f32, f32)> {
         let mut out = Vec::new();
-        if model::vetoed(&a) {
+        if model::vetoed(a) {
             return out;
         }
         let main = a.main_scripts();
-        let lead = model::Lead::new(&a);
+        let lead = model::Lead::new(a);
         for pack in &self.packs {
             if pack.scripts() & main == 0 {
                 continue;
             }
-            if let Some(ng) = model::ngram_pass(pack, &a) {
+            if let Some(ng) = model::ngram_pass(pack, a) {
                 let rank = ng.rank(pack);
                 let pre = if a.letters >= ALL_PACKS_BELOW_LETTERS {
                     model::pre_rank(pack, &lead).unwrap_or(f32::INFINITY)
@@ -486,7 +639,7 @@ impl Detector {
                     f32::INFINITY
                 };
                 let mut x = [0f32; pack::N_FEATURES];
-                let chars = model::features_from(pack, &a, &ng, true, &mut x);
+                let chars = model::features_from(pack, a, &ng, true, &mut x);
                 out.push((pack.lang(), x.to_vec(), chars, rank, pre));
             }
         }
@@ -496,16 +649,17 @@ impl Detector {
     /// The best n-gram rank among the languages of the text's script (not a stable API).
     #[doc(hidden)]
     pub fn best_rank(&self, text: &str) -> Option<f32> {
-        let a = text::analyze(text);
-        if model::vetoed(&a) {
-            return None;
-        }
-        let main = a.main_scripts();
-        self.packs
-            .iter()
-            .filter(|p| p.scripts() & main != 0)
-            .filter_map(|p| model::ngram_pass(p, &a).map(|ng| ng.rank(p)))
-            .reduce(f32::max)
+        text::analyzed(text, |a| {
+            if model::vetoed(a) {
+                return None;
+            }
+            let main = a.main_scripts();
+            self.packs
+                .iter()
+                .filter(|p| p.scripts() & main != 0)
+                .filter_map(|p| model::ngram_pass(p, a).map(|ng| ng.rank(p)))
+                .reduce(f32::max)
+        })
     }
 
     /// The names of the classifier features (not a stable API).
@@ -593,6 +747,21 @@ mod tests {
         assert!(is_password("iloveyou"));
         assert!(!is_password(""));
         assert!(!is_password("this is not a password"));
+    }
+
+    #[test]
+    fn inline_vec_truncates_inline_and_spilled() {
+        for n in [3usize, 4, 5, 9] {
+            let mut v: InlineVec<usize, 4> = InlineVec::new(0);
+            for i in 0..n {
+                v.push(i);
+            }
+            v.truncate(2);
+            assert_eq!(v.as_slice(), [0, 1], "{n} items");
+            assert_eq!(v.len, 2);
+            v.truncate(5);
+            assert_eq!(v.as_slice(), [0, 1], "{n} items");
+        }
     }
 
     #[test]

@@ -985,6 +985,12 @@ impl Pack {
         }
     }
 
+    /// Whether the n-gram model is a hashed one (Han, kana, Hangul).
+    #[inline]
+    pub(crate) fn is_hashed(&self) -> bool {
+        matches!(self.ngrams, Ngrams::Hashed { .. })
+    }
+
     /// Dense table `k` (1..=order) of quantised log10 P, for loops over many entries;
     /// empty for a hashed model.
     #[inline]

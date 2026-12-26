@@ -314,3 +314,7 @@ its PR.
 6. The numbers above. Later framework changes (fit's budget mode, the staged scoring of
    many packs, the word-table filter) leave every English verdict on dev and test as it
    was (compared text by text), so the test split was not run again for them.
+7. Once more on 26 December 2026, with all 13 languages, for the change to identifiers and the
+   choice of language (not a new model; the calibrations are the same). At Low / Medium /
+   High it accepts 11 / 6 / 6 more of 21,871 texts and 10 / 9 / 8 fewer of 90,764 pieces of
+   junk than main before it. Nothing was changed after this run.

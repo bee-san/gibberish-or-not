@@ -157,3 +157,103 @@ fn other_languages_are_not_japanese() {
         assert_ne!(found.language, Some(Lang::Ja), "{text}: {}", found.score);
     }
 }
+
+/// Made by a script with a fixed seed: four of SENTENCES with their characters shuffled, and
+/// 18 characters drawn at random. Shorter random strings pass more often (README, "Limits").
+const RANDOM: [&str; 12] = [
+    // Shuffled
+    "教ないいだはスドこワでくのもさにー誰パえ",
+    "でかりまん曜週山の来せ土ん日に登なみ",
+    "かっる乳牛いて蔵がの中残ててき庫見冷に",
+    "庭にの毎る祖花や母をは朝ていっ水",
+    // Hiragana
+    "げれゅろぼはづっゆべにぎだふぷつるば",
+    "ぐゆぼゆぐぶゆでととよわぬゆめげぺゃ",
+    // Katakana
+    "メウベッンサゼデムベウバテプポフユガ",
+    "ケヨノズマグウウペバシメブハジレビグ",
+    // Kanji
+    "沮鹿皡鲕疱斎鲐栮鸸磗罝扐鹠忒賕注錐黹",
+    "緐啯呍疼盖鳇砅嘭誒帄諟潟嶍氡髕錬瑆鍕",
+    // All three
+    "強鼺バぜ鷮もア珛げじざ肊み韥穧げろネ",
+    "齄膼穭ャ啞押コほ啞鹝曓ベね遷良あかウ",
+];
+
+/// Rows of a Japanese keyboard: the kana printed on the keys, and Latin letters typed with a
+/// Japanese input method on.
+const KEYBOARD: [&str; 4] = [
+    "たていすかんなにらせちとしはきくまのりれ",
+    "ちとしはきくまのりれけむつさそひこみもねるめ",
+    "あsdfghjklあsdfghjkl",
+    "くぇrちゅいおpくぇrちゅいおp",
+];
+
+fn assert_junk(texts: &[&str], sensitivity: Sensitivity) {
+    let all = Detector::new().sensitivity(sensitivity);
+    for text in texts {
+        for detector in [all.clone(), all.clone().languages(&[Lang::Ja])] {
+            let found = detector.detect(text);
+            assert!(!found.is_language, "{text}: {}", found.score);
+        }
+    }
+}
+
+#[test]
+fn random_characters_at_high() {
+    assert_junk(&RANDOM, Sensitivity::High);
+}
+
+#[test]
+fn keyboard_mash_at_high() {
+    assert_junk(&KEYBOARD, Sensitivity::High);
+}
+
+/// Nothing to judge: punctuation alone, a single character, no text at all.
+#[test]
+fn punctuation_and_single_characters() {
+    assert_junk(
+        &[
+            "",
+            "　",
+            "。",
+            "、。！？",
+            "「」『』（）",
+            "・・・ーー〜〜",
+            "あ",
+            "ア",
+            "木",
+        ],
+        Sensitivity::High,
+    );
+}
+
+/// Full-width Latin letters and digits and half-width katakana read as the usual ones.
+#[test]
+fn full_width_forms() {
+    let ja = Detector::new().languages(&[Lang::Ja]);
+    for (usual, other) in [
+        (
+            "Pythonでプログラムを書くのが好きです",
+            "Ｐｙｔｈｏｎでプログラムを書くのが好きです",
+        ),
+        (
+            "Pythonでプログラムを書くのが好きです",
+            "Ｐｙｔｈｏｎでﾌﾟﾛｸﾞﾗﾑを書くのが好きです",
+        ),
+        (
+            "2024年3月15日に東京で会いましょう",
+            "２０２４年３月１５日に東京で会いましょう",
+        ),
+        ("パスワード", "ﾊﾟｽﾜｰﾄﾞ"),
+        ("インターネットサービス", "ｲﾝﾀｰﾈｯﾄｻｰﾋﾞｽ"),
+        (
+            "このパスワードは誰にも教えないでください。",
+            "このﾊﾟｽﾜｰﾄﾞは誰にも教えないでください｡",
+        ),
+    ] {
+        assert_japanese(other, Sensitivity::Medium);
+        assert_eq!(ja.detect(usual).score, ja.detect(other).score, "{other}");
+    }
+    assert_eq!(ja.word_language("ﾊﾟｽﾜｰﾄﾞ"), ja.word_language("パスワード"));
+}

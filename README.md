@@ -88,6 +88,9 @@ gibberish-or-not = { version = "6", default-features = false, features = ["en"] 
 Packs for other languages, or your own English, load at run time:
 `Detector::new().with_pack(Pack::from_bytes(&bytes)?)`.
 
+Text in a language without a pack is sometimes accepted as a related one: Bulgarian,
+Ukrainian and Serbian mostly as Russian, Galician as Portuguese.
+
 ## Sensitivity
 
 `Low` is the strictest, `High` the most lenient. Each level is a fixed minimum score (0.9,
@@ -101,7 +104,8 @@ Text in a supported language, in any case, with or without spaces between the wo
 short phrases included. Identifiers (numbers, URLs, email addresses, hashes, keys, CTF
 flags) are neutral: they are left out and the rest decides, so `The password is
 IFukwKGsFW8MOq3IRFqrxE1hxTNEbUPR` is language and the password alone is not. Telling what
-an identifier is, is [pyWhat](https://github.com/bee-san/pyWhat)'s job. Repeated letters
+an identifier is, is [pyWhat](https://github.com/bee-san/pyWhat)'s job. Names made of words
+(`snake_case_names`, file paths, domains) are read as words. Repeated letters
 and repeated short words (`zzzz`, `NO NO NO NO`, `AAAAAAAAAAAAAAAAAAAAAQ==`) are not
 language.
 

@@ -3,6 +3,7 @@
 //!
 //! One pass over the characters, no allocation except the token list.
 
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::lang::script;
@@ -120,9 +121,12 @@ pub(crate) struct Analysis<'a> {
     /// Letters in word tokens.
     pub letters: u32,
     /// Whitespace-separated chunks: all, identifiers (URLs, emails, numbers, hashes, CTF
-    /// flags ...) and those with words.
+    /// flags ...), the identifiers among them that can't be anything else
+    /// ([`Identifier::Certain`]) and their characters, and the chunks with words.
     pub chunks: u32,
     pub neutral_chunks: u32,
+    pub certain_chunks: u32,
+    pub certain_chars: u32,
     pub word_chunks: u32,
     /// Outside identifiers: writing punctuation (`.,!?'"-()` ...), symbols decoders put in
     /// their output but writing hardly uses (`\^[]{}|~=<>%*+` and backtick), and any other
@@ -136,7 +140,7 @@ pub(crate) struct Analysis<'a> {
     /// Word tokens in a cased script, and how many of them are [`Case::Odd`].
     pub cased: u32,
     pub odd_case: u32,
-    /// Square or curly brackets that don't balance.
+    /// Square or curly brackets that don't balance (outside certain identifiers).
     pub unbalanced: bool,
     /// Letters in upper and in lower case, in word tokens.
     pub upper_letters: u32,
@@ -159,9 +163,52 @@ pub(crate) struct Analysis<'a> {
     pub periodic: bool,
     /// Letters of word tokens per script (indexed by `script::index`).
     pub script_letters: [u32; script::COUNT],
+    /// Chunks that look like a key without a digit ([`is_letter_key`]), and their letters.
+    letter_keys: u32,
+    letter_key_letters: u32,
+    /// ASCII digits, in chunks without Han, kana or Hangul.
+    digits: u32,
+    /// Whether the text has half-width katakana or its punctuation ([`fold_half_width`]).
+    pub half_width: bool,
 }
 
 impl<'a> Analysis<'a> {
+    #[inline]
+    fn new(text: &'a str) -> Analysis<'a> {
+        Analysis {
+            text,
+            toks: Toks::new(),
+            chars: 0,
+            nonspace: 0,
+            letters: 0,
+            chunks: 0,
+            neutral_chunks: 0,
+            certain_chunks: 0,
+            certain_chars: 0,
+            word_chunks: 0,
+            punct: 0,
+            decoder_symbols: 0,
+            symbols: 0,
+            controls: 0,
+            cased: 0,
+            odd_case: 0,
+            unbalanced: false,
+            upper_letters: 0,
+            lower_letters: 0,
+            content_chars: 0,
+            cased_letters: 0,
+            distinct_cased: 0,
+            top_cased: 0,
+            repeats: 0,
+            periodic: false,
+            script_letters: [0; script::COUNT],
+            letter_keys: 0,
+            letter_key_letters: 0,
+            digits: 0,
+            half_width: false,
+        }
+    }
+
     /// The word tokens' letters' scripts that make up at least half of them, as flags.
     pub fn main_scripts(&self) -> u8 {
         let mut flags = 0u8;
@@ -189,6 +236,24 @@ impl<'a> Analysis<'a> {
             flags |= script::HANGUL;
         }
         flags
+    }
+
+    /// The word tokens' letters in `scripts` (flags), a Han, kana or Hangul character counted
+    /// CJK_WEIGHT times.
+    pub fn weighted_letters(&self, scripts: u8) -> u32 {
+        const CJK: u8 = script::HAN | script::KANA | script::HANGUL;
+        self.script_letters
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| scripts & (1 << i) != 0)
+            .map(|(i, &n)| {
+                if CJK & (1 << i) != 0 {
+                    CJK_WEIGHT * n
+                } else {
+                    n
+                }
+            })
+            .sum()
     }
 }
 
@@ -297,67 +362,295 @@ fn is_edge(c: char) -> bool {
     )
 }
 
-/// Whether a whitespace-separated chunk (edges stripped) is an identifier: neutral
-/// evidence, neither language nor junk (docs/design.md, "Boundary with pyWhat").
+/// Whether a chunk is an identifier: neutral evidence, neither language nor junk
+/// (docs/design.md, "The boundary with pyWhat").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Identifier {
+    No,
+    /// It has a digit or another mark of one, but junk has such chunks by accident too
+    /// (`K:6>=:49`): neutral, and its characters and its share of the chunks still count.
+    Doubtful,
+    /// A number, date, version or address, a URL, an email address, a `@mention`, a
+    /// `#hashtag`, a CTF flag, or 16 or more characters of a key: it counts nowhere.
+    Certain,
+}
+
+/// What a whitespace-separated chunk (edges stripped) is. An identifier is
 ///
 /// * anything with a digit: numbers, dates, times, versions, hashes, keys, leetspeak;
 /// * URLs (`://` or a leading `www.`), email addresses, `@mentions` and `#hashtags`;
-/// * CTF flags, `prefix{...}`;
+/// * CTF flags, `prefix{...}`, also after other characters (`flag:HTB{...}`) and with a
+///   dash (`HTB-{...}`);
 /// * eight or more hex letters (`deadbeefcafe`).
 ///
 /// `cjk`: the chunk has a Han, kana or Hangul character (the caller knows it already).
-pub(crate) fn is_neutral(s: &str, cjk: bool) -> bool {
+/// `digits`: the ASCII digits of a chunk that isn't `cjk` are added to it.
+pub(crate) fn identifier(s: &str, cjk: bool, digits: &mut u32) -> Identifier {
+    use class::{BOTH, DIGIT, HEX, HIGH, KEY, LETTER, NUMBER, OTHER};
     let b = s.as_bytes();
-    if b.is_empty() {
-        return false;
-    }
-    // One pass over the bytes for every shape that doesn't depend on the script
-    let (mut digit, mut hex) = (false, true);
-    let (mut at, mut open, mut scheme) = (usize::MAX, usize::MAX, false);
-    for (i, &c) in b.iter().enumerate() {
-        digit |= c.is_ascii_digit();
-        hex &= c.is_ascii_hexdigit();
-        if c == b'@' && at == usize::MAX {
-            at = i;
-        }
-        if c == b'{' && open == usize::MAX {
-            open = i;
-        }
-        if c == b':' && b.len() >= i + 3 && b[i + 1] == b'/' && b[i + 2] == b'/' {
-            scheme = true;
-        }
+    let found = b.iter().fold(0, |m, &c| m | class::OF[c as usize]);
+    let has = |classes: u8| found & classes != 0;
+    let only = |classes: u8| found & !classes == 0;
+    let hex = b.len() >= 8 && only(DIGIT | HEX);
+    // Most chunks are words: every other shape has a digit, one of `.:@{#` or a character
+    // outside ASCII
+    if b.is_empty() || !(hex || has(DIGIT | NUMBER | OTHER | HIGH)) {
+        return Identifier::No;
     }
     // Scripts without spaces between words (Han, kana) and Hangul: a chunk is a whole
     // sentence or phrase, so a number in it (`他工作了6年`, `5년`) doesn't make it an
     // identifier; the number itself is skipped as neutral when the chunk is tokenized
-    if !cjk && digit {
-        return true;
-    }
-    if !cjk && !s.is_ascii() && s.chars().any(maybe_numeric) {
-        return true;
-    }
-    if scheme || (b.len() > 4 && b[..4].eq_ignore_ascii_case(b"www.")) {
-        return true;
-    }
-    if (b[0] == b'@' || b[0] == b'#') && b.len() > 1 {
-        return true;
-    }
-    if at != usize::MAX && at > 0 && s[at + 1..].contains('.') {
-        return true;
-    }
-    if open != usize::MAX {
-        let prefix = &b[..open];
-        if (1..=25).contains(&open)
-            && b[b.len() - 1] == b'}'
-            && prefix[0].is_ascii_alphabetic()
-            && prefix
-                .iter()
-                .all(|&c| c.is_ascii_alphanumeric() || c == b'_')
-        {
-            return true;
+    let mut numeric = false;
+    if !cjk {
+        if has(DIGIT) {
+            *digits += b.iter().filter(|c| c.is_ascii_digit()).count() as u32;
+            numeric = true;
+        } else {
+            numeric = has(HIGH) && s.chars().any(maybe_numeric);
         }
     }
-    b.len() >= 8 && hex
+    let scheme = (has(NUMBER) && has(BOTH)).then(|| s.find("://")).flatten();
+    let www = b.len() > 4 && b[..4].eq_ignore_ascii_case(b"www.");
+    let (mut tag, mut email, mut flag) = (false, None, false);
+    if has(OTHER) {
+        tag = (b[0] == b'@' || b[0] == b'#') && b.len() > 1;
+        email = b
+            .iter()
+            .position(|&c| c == b'@')
+            .filter(|&at| at > 0 && b[at + 1..].contains(&b'.'));
+        flag = b
+            .iter()
+            .position(|&c| c == b'{')
+            .is_some_and(|open| is_flag(b, open, cjk));
+    }
+    if !(numeric || hex || scheme.is_some() || www || tag || email.is_some() || flag) {
+        return Identifier::No;
+    }
+    // The certain ones: their shape is checked closer, since junk has a `#` or an `@` by
+    // accident too
+    let all = |b: &[u8], more: &[u8]| {
+        b.iter()
+            .all(|c| c.is_ascii_alphanumeric() || more.contains(c))
+    };
+    let number = |b: &[u8]| {
+        b.iter()
+            .all(|&c| class::OF[c as usize] & !(DIGIT | NUMBER | BOTH) == 0)
+    };
+    if (has(DIGIT) && (number(b) || (b[0] == b'v' && number(&b[1..]))))
+        || (b.len() >= CERTAIN_KEY_CHARS && only(DIGIT | HEX | LETTER | BOTH | KEY))
+        || www
+        || flag
+        || scheme.is_some_and(|i| i > 0 && all(&b[..i], b"+.-"))
+        || (tag && all(&b[1..], b"_-"))
+        || email.is_some_and(|at| all(&b[..at], b"._%+-") && all(&b[at + 1..], b".-"))
+    {
+        Identifier::Certain
+    } else {
+        Identifier::Doubtful
+    }
+}
+
+/// Classes of bytes for [`identifier`], as bit flags.
+mod class {
+    pub const DIGIT: u8 = 1;
+    /// `a-f`, `A-F`; the other ASCII letters are LETTER.
+    pub const HEX: u8 = 2;
+    pub const LETTER: u8 = 4;
+    /// What numbers, dates, times and amounts have besides digits; `+-/` are BOTH.
+    pub const NUMBER: u8 = 8;
+    /// What keys have besides letters and digits (Base64, URL-safe Base64, UUIDs); `+-/` are
+    /// BOTH.
+    pub const KEY: u8 = 16;
+    pub const BOTH: u8 = 32;
+    /// Any other ASCII character.
+    pub const OTHER: u8 = 64;
+    /// A byte of a character outside ASCII.
+    pub const HIGH: u8 = 128;
+
+    pub static OF: [u8; 256] = {
+        let mut of = [0u8; 256];
+        let mut c = 0usize;
+        while c < 256 {
+            of[c] = match c as u8 {
+                b'0'..=b'9' => DIGIT,
+                b'a'..=b'f' | b'A'..=b'F' => HEX,
+                b'g'..=b'z' | b'G'..=b'Z' => LETTER,
+                b'.' | b',' | b':' | b'%' | b'$' | b'(' | b')' => NUMBER,
+                b'=' | b'_' => KEY,
+                b'+' | b'-' | b'/' => BOTH,
+                0x80.. => HIGH,
+                _ => OTHER,
+            };
+            c += 1;
+        }
+        of
+    };
+}
+
+/// An identifier of this many characters, all of a key's alphabet (letters, digits and
+/// `+/=_-`), is a key.
+const CERTAIN_KEY_CHARS: usize = 16;
+
+/// Whether a chunk without Han, kana or Hangul is an identifier.
+fn is_identifier(s: &str) -> bool {
+    identifier(s, false, &mut 0) != Identifier::No
+}
+
+/// Whether a chunk whose first `{` is at `open` is a CTF flag: it ends with `}`, and a
+/// prefix of letters, digits and `_` is all there is before the brace (1 to 25 characters),
+/// or stands right before it (2 to 25; a `-` may follow the prefix).
+fn is_flag(b: &[u8], open: usize, cjk: bool) -> bool {
+    if b[b.len() - 1] != b'}' {
+        return false;
+    }
+    let in_prefix = |c: &u8| c.is_ascii_alphanumeric() || *c == b'_';
+    let before = &b[..open];
+    if (1..=25).contains(&open) && before[0].is_ascii_alphabetic() && before.iter().all(in_prefix) {
+        return true;
+    }
+    let before = before.strip_suffix(b"-").unwrap_or(before);
+    let run = before.iter().rev().take_while(|c| in_prefix(c)).count();
+    // A flag glued to Han, kana or Hangul leaves the rest of its chunk to the tokenizer
+    (2..=25).contains(&run)
+        && !cjk
+        && before[before.len() - run..]
+            .iter()
+            .any(u8::is_ascii_alphabetic)
+        && !b[open + 1..].contains(&b'{')
+}
+
+/// Whether letters are cased like a key and not like writing: a new case run every three
+/// letters or more often, and two capitals in a row somewhere (`camelCaseNames` have none).
+#[derive(Default)]
+struct KeyCase {
+    letters: u32,
+    changes: u32,
+    doubled: bool,
+    prev: Option<bool>,
+}
+
+impl KeyCase {
+    #[inline]
+    fn letter(&mut self, upper: bool) {
+        self.letters += 1;
+        self.changes += u32::from(self.prev.is_some_and(|p| p != upper));
+        self.doubled |= upper && self.prev == Some(true);
+        self.prev = Some(upper);
+    }
+
+    fn is_key(&self) -> bool {
+        self.doubled && self.changes * 3 >= self.letters
+    }
+}
+
+/// Whether a chunk (edges stripped) is a key or a piece of Base64 that happens to have no
+/// digit (`rtuzpDQoPgVdgOrYTrPBxkLm`): 12 or more letters, cased like a key, with nothing
+/// but `+/-_` between them and `=` after them.
+fn is_letter_key(s: &str) -> bool {
+    let b = s.trim_end_matches('=').as_bytes();
+    let mut case = KeyCase::default();
+    for &c in b {
+        if c.is_ascii_alphabetic() {
+            case.letter(c.is_ascii_uppercase());
+        } else if !matches!(c, b'+' | b'/' | b'-' | b'_') {
+            return false;
+        }
+    }
+    case.letters >= LETTER_KEY_MIN && case.is_key()
+}
+
+const LETTER_KEY_MIN: u32 = 12;
+/// A letter key is an identifier only in a text with this many letters and chunks with words
+/// besides its keys: with less, nothing says that the key isn't the text.
+const LETTER_KEY_REST: u32 = 8;
+const LETTER_KEY_WORDS: u32 = 2;
+
+/// Whether a text that has nothing but identifiers reads as words with numbers in or between
+/// them (`meetmeat10atthestation`, `the_quick_brown_fox_1`): 10 letters or more, 4 or more
+/// per digit, no mark of a URL, address, flag, escape, path or padding, and not cased like a key.
+/// With fewer letters it is a password or a user name more often than a sentence
+/// (`football1`).
+fn reads_without_digits(text: &str) -> bool {
+    let (mut letters, mut digits) = (0u32, 0u32);
+    let mut case = KeyCase::default();
+    for c in text.chars() {
+        if crate::lang::is_alpha(c) {
+            letters += 1;
+            let (upper, lower) = crate::lang::case_of(c);
+            if upper || lower {
+                case.letter(upper);
+            }
+        } else if matches!(c, '@' | '{' | '%' | '#' | '&' | '\\' | '=') {
+            return false;
+        } else if c.is_numeric() {
+            digits += 1;
+        }
+    }
+    letters >= WITHOUT_DIGITS_LETTERS
+        && letters >= LETTERS_PER_DIGIT * digits
+        && !case.is_key()
+        && !text.contains("://")
+        && !text.contains("www.")
+}
+
+const WITHOUT_DIGITS_LETTERS: u32 = 10;
+const LETTERS_PER_DIGIT: u32 = 4;
+
+/// Whether `text` has a character that [`fold_half_width`] rewrites.
+pub(crate) fn has_half_width(text: &str) -> bool {
+    !text.is_ascii() && text.chars().any(|c| HALF_WIDTH.contains(&(c as u32)))
+}
+
+/// Half-width katakana, its punctuation and its two sound marks.
+const HALF_WIDTH: core::ops::RangeInclusive<u32> = 0xFF61..=0xFF9F;
+
+/// `text` with half-width katakana and its punctuation (U+FF61..U+FF9F) as the usual
+/// full-width ones, a sound mark joined to the letter it belongs to: `ﾊﾟｽﾜｰﾄﾞ` is
+/// `パスワード`.
+pub(crate) fn fold_half_width(text: &str) -> String {
+    /// U+FF61..U+FF9D, in order.
+    const FULL: [char; 61] = [
+        '。', '「', '」', '、', '・', 'ヲ', 'ァ', 'ィ', 'ゥ', 'ェ', 'ォ', 'ャ', 'ュ', 'ョ', 'ッ',
+        'ー', 'ア', 'イ', 'ウ', 'エ', 'オ', 'カ', 'キ', 'ク', 'ケ', 'コ', 'サ', 'シ', 'ス', 'セ',
+        'ソ', 'タ', 'チ', 'ツ', 'テ', 'ト', 'ナ', 'ニ', 'ヌ', 'ネ', 'ノ', 'ハ', 'ヒ', 'フ', 'ヘ',
+        'ホ', 'マ', 'ミ', 'ム', 'メ', 'モ', 'ヤ', 'ユ', 'ヨ', 'ラ', 'リ', 'ル', 'レ', 'ロ', 'ワ',
+        'ン',
+    ];
+    let mut out = String::with_capacity(text.len());
+    // The letter before, if it was half-width and has no mark yet
+    let mut before = None;
+    for c in text.chars() {
+        let u = c as u32;
+        if (0xFF61..=0xFF9D).contains(&u) {
+            let full = FULL[(u - 0xFF61) as usize];
+            out.push(full);
+            before = Some(full);
+            continue;
+        }
+        let mark = match u {
+            0xFF9E => 1,
+            0xFF9F => 2,
+            _ => {
+                out.push(c);
+                before = None;
+                continue;
+            }
+        };
+        // In Unicode the voiced letter follows the plain one, and the half-voiced one that
+        let voiced = match before.take() {
+            Some('ウ') if mark == 1 => Some('ヴ'),
+            Some(k @ ('カ'..='ヂ' | 'ツ'..='ド')) if mark == 1 => char::from_u32(k as u32 + 1),
+            Some(k @ 'ハ'..='ポ') => char::from_u32(k as u32 + mark),
+            _ => None,
+        };
+        if let Some(v) = voiced {
+            out.pop();
+            out.push(v);
+        } else {
+            out.push(if mark == 1 { '゛' } else { '゜' });
+        }
+    }
+    out
 }
 
 /// Whether `c` is a numeric character, for the identifier test: Latin-1 letters, Latin
@@ -441,43 +734,70 @@ impl CaseState {
     }
 }
 
-/// Runs the pass over `text`.
+/// What a pass over a text takes for an identifier.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pass {
+    /// What [`identifier`] says.
+    First,
+    /// Nothing: the text is words with numbers in or between them.
+    WithoutDigits,
+    /// Letter keys ([`is_letter_key`]) as well.
+    LetterKeys,
+}
+
+/// What `f` makes of the analysis of `text`, half-width katakana read as the usual one.
+pub(crate) fn analyzed<R>(text: &str, f: impl FnOnce(&Analysis<'_>) -> R) -> R {
+    let a = analyze(text);
+    if a.half_width {
+        return f(&analyze(&fold_half_width(a.text)));
+    }
+    f(&a)
+}
+
+/// Runs the pass over `text`, and a second one for the two kinds of text that only the whole
+/// tells: nothing but identifiers that read as words with numbers in them, and ordinary
+/// words with a key without a digit.
+#[inline]
 pub(crate) fn analyze(text: &str) -> Analysis<'_> {
-    let text = if text.len() > MAX_BYTES {
-        let mut end = MAX_BYTES;
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        &text[..end]
-    } else {
-        text
-    };
-    let mut a = Analysis {
-        text,
-        toks: Toks::new(),
-        chars: 0,
-        nonspace: 0,
-        letters: 0,
-        chunks: 0,
-        neutral_chunks: 0,
-        word_chunks: 0,
-        punct: 0,
-        decoder_symbols: 0,
-        symbols: 0,
-        controls: 0,
-        cased: 0,
-        odd_case: 0,
-        unbalanced: false,
-        upper_letters: 0,
-        lower_letters: 0,
-        content_chars: 0,
-        cased_letters: 0,
-        distinct_cased: 0,
-        top_cased: 0,
-        repeats: 0,
-        periodic: false,
-        script_letters: [0; script::COUNT],
-    };
+    let mut a = Analysis::new(cut(text));
+    run(&mut a, Pass::First);
+    if let Some(pass) = second_pass(&a) {
+        a = Analysis::new(a.text);
+        run(&mut a, pass);
+    }
+    a
+}
+
+/// See [`analyze`].
+#[inline]
+fn second_pass(a: &Analysis<'_>) -> Option<Pass> {
+    if a.letters == 0 {
+        // The letters can't be enough: most hashes and numbers stop at the comparison
+        let words = a.digits > 0
+            && a.controls == 0
+            && a.chars >= (LETTERS_PER_DIGIT + 1) * a.digits
+            && reads_without_digits(a.text);
+        return words.then_some(Pass::WithoutDigits);
+    }
+    let keys = a.letter_keys > 0
+        && a.odd_case <= 1 + a.word_chunks / 4
+        && a.letters - a.letter_key_letters >= LETTER_KEY_REST
+        && a.word_chunks - a.letter_keys >= LETTER_KEY_WORDS;
+    keys.then_some(Pass::LetterKeys)
+}
+
+/// The part of `text` that is looked at.
+fn cut(text: &str) -> &str {
+    let mut end = text.len().min(MAX_BYTES);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+/// One pass over `a.text`; `a` is new.
+fn run(a: &mut Analysis<'_>, pass: Pass) {
+    let text = a.text;
     let mut variety = Variety::default();
     let mut periodic = Periodic::default();
     let (mut content_chunks, mut content_sum) = (0u32, 0u32);
@@ -491,30 +811,50 @@ pub(crate) fn analyze(text: &str) -> Analysis<'_> {
     macro_rules! finish {
         ($end:expr) => {{
             a.chars += chunk_chars;
-            a.nonspace += chunk_chars;
-            square += sq;
-            curly += cu;
             a.controls += controls;
             let chunk_index = a.chunks.min(u16::MAX as u32) as u16;
             a.chunks += 1;
             let chunk = &text[start..$end];
             let core = chunk.trim_matches(is_edge);
-            let neutral = is_neutral(core, cjk);
-            if neutral {
+            let mut kind = match pass {
+                Pass::WithoutDigits => Identifier::No,
+                _ => identifier(core, cjk, &mut a.digits),
+            };
+            if pass == Pass::LetterKeys && kind == Identifier::No && is_letter_key(core) {
+                kind = if core.len() >= CERTAIN_KEY_CHARS {
+                    Identifier::Certain
+                } else {
+                    Identifier::Doubtful
+                };
+            }
+            a.nonspace += chunk_chars;
+            if kind == Identifier::Certain {
+                a.certain_chunks += 1;
+                a.certain_chars += chunk_chars;
+            } else {
+                square += sq;
+                curly += cu;
+            }
+            if kind != Identifier::No {
                 a.neutral_chunks += 1;
             } else {
                 content_chunks += 1;
                 content_sum += chunk_chars;
+                let (odd_before, letters_before) = (a.odd_case, a.letters);
                 tokenize_chunk(
                     text,
                     start,
                     $end,
                     chunk_index,
                     cjk,
-                    &mut a,
+                    a,
                     &mut variety,
                     &mut periodic,
                 );
+                if a.odd_case > odd_before && is_letter_key(core) {
+                    a.letter_keys += 1;
+                    a.letter_key_letters += a.letters - letters_before;
+                }
             }
         }};
     }
@@ -622,6 +962,7 @@ pub(crate) fn analyze(text: &str) -> Analysis<'_> {
         if !cjk && matches!(script::of(d), script::HAN | script::KANA | script::HANGUL) {
             cjk = true;
         }
+        a.half_width |= HALF_WIDTH.contains(&u);
         i += d.len_utf8();
     }
     if start != usize::MAX {
@@ -631,9 +972,8 @@ pub(crate) fn analyze(text: &str) -> Analysis<'_> {
     a.content_chars = content_sum + content_chunks.saturating_sub(1);
     a.distinct_cased = variety.distinct;
     a.top_cased = variety.top;
-    a.repeats = count_repeats(&a);
+    a.repeats = count_repeats(a);
     a.periodic = periodic.periodic();
-    a
 }
 
 /// See [`Analysis::periodic`].
@@ -866,11 +1206,11 @@ fn tokenize_chunk(
         tokenize_ascii(s, start, chunk, a, variety, periodic);
         return;
     }
-    // Inside a chunk of Han, kana or Hangul (a whole sentence: `is_neutral`), a run of ASCII
+    // Inside a chunk of Han, kana or Hangul (a whole sentence: `identifier`), a run of ASCII
     // that is an identifier glued to the text is skipped, like a whole identifier chunk:
     // letters with digits (`密码hunter2`, a UUID next to Hangul), flags
     // (`答案是flag{this_is_a_flag}`), hex (`哈希值deadbeefcafebabe`), URLs and emails
-    // (`is_neutral`'s shapes). A run of digits alone (`6年`) is skipped as a number below.
+    // (`identifier`'s shapes). A run of digits alone (`6年`) is skipped as a number below.
     let bytes = s.as_bytes();
     let mut skip_until = 0usize;
     let mut cur: Option<CurTok> = None;
@@ -895,7 +1235,7 @@ fn tokenize_chunk(
                     .take_while(|&&x| x.is_ascii_graphic())
                     .count();
                 let seg = s[i..i + run].trim_matches(is_edge);
-                if seg.bytes().any(|x| x.is_ascii_alphabetic()) && is_neutral(seg, false) {
+                if seg.bytes().any(|x| x.is_ascii_alphabetic()) && is_identifier(seg) {
                     close(
                         &mut cur,
                         last_letter_end,
@@ -910,7 +1250,7 @@ fn tokenize_chunk(
                 }
             }
             // A chunk that isn't an identifier has no ASCII digit outside the CJK scripts
-            // (`is_neutral`), so this only fires in a CJK chunk
+            // (`identifier`), so this only fires in a CJK chunk
             if cjk_chunk
                 && b.is_ascii_alphanumeric()
                 && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric())
@@ -1046,7 +1386,7 @@ fn tokenize_chunk(
             &mut words_here,
         );
         // Numbers inside a chunk that isn't an identifier: only in scripts without spaces
-        // (`他工作了6年`, see `is_neutral`); neutral, like identifiers
+        // (`他工作了6年`, see `identifier`); neutral, like identifiers
         if c.is_numeric() {
             i += clen;
             continue;
@@ -1225,6 +1565,90 @@ mod tests {
                 st.letter(c);
             }
             st.finish(a.toks[0].letters, word.ends_with('s'))
+        }
+    }
+
+    #[test]
+    fn identifier_kinds() {
+        use Identifier::{Certain, Doubtful, No};
+        for (chunk, kind) in [
+            ("", No),
+            ("word", No),
+            ("état", No),
+            ("and/or", No),
+            ("e.g", No),
+            ("face", No),
+            ("std::io", No),
+            ("1234", Certain),
+            ("2024-01-05", Certain),
+            ("v1.2.3", Certain),
+            ("$5.99", Certain),
+            ("https://a.example/x", Certain),
+            ("WWW.example.com", Certain),
+            ("bee@example.com", Certain),
+            ("@bee_san", Certain),
+            ("#tag", Certain),
+            ("flag{a_b}", Certain),
+            ("flag:HTB{a_b}", Certain),
+            ("HTB-{a_b}", Certain),
+            ("deadbeefcafe", Doubtful),
+            ("deadbeefcafebabe", Certain),
+            ("q8Zr1Xk0pLm3Vb7N", Certain),
+            ("h4v3", Doubtful),
+            ("K:6>=:49", Doubtful),
+            ("#<}7", Doubtful),
+            ("~://x", Doubtful),
+            ("x{a}{b}", Certain),
+            (":x{a}", No),
+            ("{a}", No),
+            ("½", Doubtful),
+        ] {
+            assert_eq!(identifier(chunk, false, &mut 0), kind, "{chunk:?}");
+        }
+        // Digits don't make a Chinese phrase an identifier, and aren't counted there
+        let mut digits = 0;
+        assert_eq!(identifier("他工作了6年", true, &mut digits), No);
+        assert_eq!(digits, 0);
+        identifier("a1b22", false, &mut digits);
+        assert_eq!(digits, 3);
+    }
+
+    #[test]
+    fn letter_keys() {
+        for key in ["rtuzpDQoPgVdgOrYTrPB", "aGVsbG/gdGhlcmUgQmVl=="] {
+            assert!(is_letter_key(key), "{key}");
+        }
+        for not in [
+            "rtuzpDQoPgV",          // too short
+            "camelCaseNamesInCode", // no two capitals in a row
+            "HTMLParserFactoryBean",
+            "INTERNATIONALISATION",
+            "rtuzpDQo.gVdgOrYTrPB",
+        ] {
+            assert!(!is_letter_key(not), "{not}");
+        }
+        assert_eq!(words("Tom wrote it. rtuzpDQoPgVdgOrYTrPB").len(), 3);
+    }
+
+    #[test]
+    fn half_width_katakana() {
+        for (half, full) in [
+            ("ﾊﾟｽﾜｰﾄﾞ", "パスワード"),
+            ("｢ｳﾞｧｲｵﾘﾝ｣､ﾂﾞﾋﾟ｡", "「ヴァイオリン」、ヅピ。"),
+            // A mark after a letter that has none, after nothing, and a second one
+            ("ｱﾞﾟ", "ア゛゜"),
+            ("ﾞa", "゛a"),
+            ("ｶﾞﾞ", "ガ゛"),
+            ("ｶﾟ", "カ゜"),
+            ("カﾞ", "カ゛"),
+            ("abc 漢字", "abc 漢字"),
+        ] {
+            assert_eq!(fold_half_width(half), full, "{half}");
+        }
+        // Every one of them has a full-width form
+        for u in HALF_WIDTH {
+            let c = String::from(char::from_u32(u).unwrap());
+            assert!(!has_half_width(&fold_half_width(&c)), "{c}");
         }
     }
 
