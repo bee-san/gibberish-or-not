@@ -12,7 +12,9 @@ both in microseconds, natively and in WASM.
 - **gibberish-or-not**: is the text natural language? Identifier-like tokens (numbers,
   hex and Base64 runs, URLs, email addresses, `@mentions`, `#hashtags`, CTF flags) are
   **neutral**: they are left out and the rest of the text decides. They neither make text
-  language nor make it gibberish. On its own, an identifier is "not language".
+  language nor make it gibberish. On its own, an identifier is "not language". Identifiers
+  made of words alone (`snake_case_names`, `/usr/local/bin/python`, `example.com`) are the
+  exception: nothing but their joints tells them from words, so they are read as words.
 - **[pyWhat](https://github.com/bee-san/pyWhat)**: is the text, or does it contain, a known
   structured identifier (email, hash, key, wallet, URL, CTF flag, ...)? It says nothing
   about natural language.
@@ -27,16 +29,26 @@ both in microseconds, natively and in WASM.
 text ──► analysis (one pass, language-independent)            src/text.rs
            words, neutral chunks, case, symbols, scripts
            veto: control characters, no letters, odd case ──► score 0
+      ──► words of a second script that no pack of it can place ──► score 0
       ──► candidate packs: those of the text's majority script  src/lib.rs
       ──► each candidate: n-gram pass → rank; below its gate: out  src/model.rs
       ──► best 3 by rank (4 under 20 letters, all under 12): word pass,
            24 features, logistic logit, calibrated score         src/model.rs, src/pack.rs
-      ──► best score wins (ties: margin) → Detection { is_language, language, score }
+      ──► best score wins (ties: margin); rank and words choose the language
+           → Detection { is_language, language, score }
 ```
 
 - **Analysis** (`text::analyze`). Whitespace splits the text into chunks; a chunk whose
   core (edge punctuation stripped) has a digit, `://`, a leading `www.`, an `@`-address, a
-  `prefix{...}` flag shape or 8+ hex letters is neutral. Other chunks are split into word
+  flag shape (`prefix{...}`, also after other characters or with a dash: `flag:HTB{...}`,
+  `HTB-{...}`) or 8+ hex letters is neutral. **Certain** identifiers (numbers, dates,
+  versions, addresses, URLs, emails, mentions, tags, flags, 16+ characters of a key) count
+  nowhere: a sentence scores the same with and without them. (Chinese, Japanese and Korean
+  still count them: their calibrations give identifiers a positive weight, and leaving them
+  out lost everyday sentences such as `请把报告发到 admin@example.com 谢谢大家`, with or without
+  a refit.) **Doubtful** ones (`h4v3`,
+  `K:6>=:49`), which junk has by accident, still count in the identifier, symbol and bracket
+  features. Other chunks are split into word
   tokens (letters, in-word apostrophes, combining marks; split at script changes, Han and
   kana together). In Han, kana and Hangul chunks a number is skipped rather than making the
   whole chunk an identifier: a chunk there is a sentence (`他工作了6年`); a run of Latin
@@ -46,6 +58,14 @@ text ──► analysis (one pass, language-independent)            src/text.rs
   token's case: lower, upper, capitals that start lower-case runs (`GitHub`), an
   acronym's plural (`URLs`), long alternating-case runs (`hiTHEREwelcome`), or odd
   (`hHeREoUtHo`). Only the first 4,096 bytes are looked at.
+- **A second look** at two kinds of text that only the whole tells (`text::second_pass`).
+  Text with nothing but identifiers is read as words with numbers between them if it has 10
+  or more letters, 4 or more per digit, and no mark of a URL, address, flag, escape, path or
+  padding (`meetmeat10atthestation`; with fewer letters it is mostly passwords and user
+  names). A chunk of 12 or more letters whose case changes every three letters or more often,
+  with two capitals in a row, is a key without a digit (`rtuzpDQoPgVdgOrYTrPB`) if two
+  chunks with words and 8 letters remain without it. Text with half-width katakana is read
+  again as the usual katakana.
 - **Vetoes**: a control character other than tab and line breaks (decoder bytes, never
   writing), no letters outside identifiers, odd case in more than a third of the cased
   words (or in any of three or fewer) when cased scripts are at least half the letters,
@@ -55,6 +75,13 @@ text ──► analysis (one pass, language-independent)            src/text.rs
   the`), or twice when the unit is two words or more (`is the is the`): score 0. These are
   what decoders make of repeated digits or bytes, and no weight could learn them from data
   that has few of them.
+- **Words of another script** (`Detector::other_script_is_junk`). They are neutral for a
+  pack, as a foreign name in a sentence should be, so a Latin pack alone accepts `Рлнхс ри As
+  she did` for its English half. When a second script has 6 or more letters, a fifth of the
+  text and two or more words (Han and kana: any run), a pack of that script must be able to
+  place them (its n-gram gate), or the text scores 0. Not asked: Latin words in other text
+  (abbreviations and brand names are at home everywhere), and words with letters that the
+  packs' alphabets lack (`Київ, Україна`: another language).
 - **N-gram pass** (`model::ngram_pass`): over the letters of the words, with everything
   else removed (word boundaries too, so space-less text scores like spaced text), the mean
   conditional log10 P of each letter given the previous `order - 1` (English: dense 4-gram
@@ -79,7 +106,8 @@ text ──► analysis (one pass, language-independent)            src/text.rs
 - **Features** (24, in `pack::FEATURES`): bias; n-gram mean; known-letter coverage; word
   score per letter; odd-case share; decoder-symbol, other-symbol and punctuation shares;
   foreign letters (of the pack's script but not its alphabet: words in other scripts are
-  neutral); spaced or not; mean token length; identifier share; unbalanced brackets;
+  neutral); spaced or not (four or more words joined by punctuation, `the_quick_brown_fox`,
+  are spaced); mean token length; share of doubtful identifiers; unbalanced brackets;
   space-less text entirely covered by known words; n-gram mean, coverage and word score
   again for space-less text only; unknown-token share; unknown lower-case letters in mixed-
   case text; near-miss share; repeated words; letter variety. Two more are for packs
@@ -263,6 +291,26 @@ it is a second opinion.
   with 9 packs `Zagon marchewki.` (pl) and `fall'n tip tip tap` (an English line in the German
   slice) are lost.
 
+**Which language: rank and words together.** The verdict stops at the first candidate that
+scores 0.9, in rank order, so the n-gram rank alone chose the language, and related languages
+often rank level. In 70% of the errors on dev the right language's pack scored 0.9 or more too.
+`language_of` therefore looks at the candidates within 0.1 of the accepting one's rank that
+score 0.75 or more, and reports the best rank + 0.8 × word score. Scores and verdicts don't
+change. The window and weight were chosen on the train split. Texts reported as the wrong
+language, of those accepted at High (main bb09b00 → this change, 26 December 2026):
+
+| split | before | after | right |
+|---|---:|---:|---:|
+| train | 434 | 298 | 96.9 → 97.9% |
+| dev | 477 | 335 | 97.2 → 98.0% |
+| test | 825 | 671 | 96.1 → 96.8% |
+
+- One word is weak evidence (`computer` is in the Italian list too), so there another language
+  must lead by 0.1. That keeps the languages the tests pin, and breaks 17 instead of 27 train
+  texts that were right; without the lead, train has 7 and dev 13 fewer errors in all.
+- Portuguese gains most (pt → es 7.5 → 4.0% of its texts on train). Spanish text reported as
+  Portuguese doesn't improve everywhere: 3.1 → 3.4% on test.
+
 **Speed: the same answers, faster.** With the Russian pack on main the p50 was 3.0 µs on the
 slowest GitHub runners, at the limit of gate 5, and Italian, Chinese, Japanese and Korean
 were still to come. No scoring changed; the passes were made cheaper (25 December 2026):
@@ -312,6 +360,10 @@ every run failed), and the 5.x dictionary of unknown licence.
   mostly real words. The near-miss feature catches letters off by one; other offsets are
   only caught by coverage.
 - **Names-only text** (`READ RUMI'S MATHNAWI`) has few known words.
+- Junk with one number is accepted as often as the same junk without it. Before, the number
+  hid it: any space-less text with a digit scored 0, language included.
+- **Languages without a pack** are reported as their nearest relative: Bulgarian, Ukrainian
+  and Serbian mostly as Russian, Galician as Portuguese.
 - **Mixed-language text** is scored by its majority script and the best language; a
   sentence half in two languages can score lower than either half.
 - **Only the first 4,096 bytes** are read.

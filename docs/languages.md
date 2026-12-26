@@ -178,7 +178,9 @@ scoring stops at the first that scores 0.9 or more, and, for 12 or more letters,
 first that scores under 0.01 or is under its n-gram gate (for shorter texts, a gated pack
 is skipped). The best calibrated score wins (ties by the logit's margin above the Low
 anchor), and `is_language` is that score against the sensitivity's threshold (0.9, 0.75,
-0.5). docs/design.md ("Many languages") has the measurements behind each step.
+0.5). The language of an accepted text is then chosen among the candidates that rank within 0.1
+of the one that accepted it and score 0.75 or more too: the best rank + 0.8 × word score wins.
+docs/design.md ("Many languages", "Which language") has the measurements behind each step.
 
 The limits (7 full passes, 0.4, a fourth candidate under 20 letters) are gib-lead's decision of
 24 December 2026, for the 9 Latin packs planned; before, they were 5, 0.3 and 3 candidates for

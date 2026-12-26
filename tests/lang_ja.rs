@@ -228,22 +228,32 @@ fn punctuation_and_single_characters() {
     );
 }
 
-/// Full-width Latin letters and digits read as the usual ones. Half-width katakana doesn't
-/// (README, "Limits").
+/// Full-width Latin letters and digits and half-width katakana read as the usual ones.
 #[test]
 fn full_width_forms() {
     let ja = Detector::new().languages(&[Lang::Ja]);
-    for (usual, wide) in [
+    for (usual, other) in [
         (
             "Pythonでプログラムを書くのが好きです",
             "Ｐｙｔｈｏｎでプログラムを書くのが好きです",
         ),
         (
+            "Pythonでプログラムを書くのが好きです",
+            "Ｐｙｔｈｏｎでﾌﾟﾛｸﾞﾗﾑを書くのが好きです",
+        ),
+        (
             "2024年3月15日に東京で会いましょう",
             "２０２４年３月１５日に東京で会いましょう",
         ),
+        ("パスワード", "ﾊﾟｽﾜｰﾄﾞ"),
+        ("インターネットサービス", "ｲﾝﾀｰﾈｯﾄｻｰﾋﾞｽ"),
+        (
+            "このパスワードは誰にも教えないでください。",
+            "このﾊﾟｽﾜｰﾄﾞは誰にも教えないでください｡",
+        ),
     ] {
-        assert_japanese(wide, Sensitivity::Medium);
-        assert_eq!(ja.detect(usual).score, ja.detect(wide).score, "{wide}");
+        assert_japanese(other, Sensitivity::Medium);
+        assert_eq!(ja.detect(usual).score, ja.detect(other).score, "{other}");
     }
+    assert_eq!(ja.word_language("ﾊﾟｽﾜｰﾄﾞ"), ja.word_language("パスワード"));
 }

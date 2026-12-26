@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- The language of an accepted text is chosen by its words as well as its letters: a fifth of
+  the wrong languages are gone (test split: 825 → 671 of 21,300 texts). Scores and verdicts
+  don't depend on it.
+- Numbers, dates, URLs, email addresses, flags, long keys and other certain identifiers next
+  to a sentence no longer change its score (Chinese, Japanese and Korean are as before).
+- Text without spaces, or joined by punctuation, can have numbers in it:
+  `meetmeat10atthestation` and `the_quick_brown_fox_1` scored 0. Junk of that form is now
+  accepted as often as without the number (1.5% at Low for text without spaces, 0.3% before).
+- Four or more words joined by punctuation (`the_quick_brown_fox`) count as spaced text. File
+  paths and names made of words are accepted more often too.
+- A key or piece of Base64 without a digit is an identifier in a sentence, and so are flags
+  after other characters or with a dash (`flag:HTB{...}`, `HTB-{...}`); alone they are not
+  language.
+- Text that is partly in another script is rejected if a pack of that script is there and
+  can't place those words (`Рлнхс ри As she did`).
+- Half-width katakana (`ﾊﾟｽﾜｰﾄﾞ`) reads as the usual katakana.
+- With more than 16 packs of one script, the candidates were not cut to the best 3 or 4.
 - Tokens of 49 letters are split into words like shorter ones (`MAX_TOKEN_CHARS` is 49, the
   top of the 30-49 calibration bucket), so unspaced text of exactly 49 letters is accepted
   in every language; before, it counted as unknown letters and was rejected in Spanish,

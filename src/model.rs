@@ -67,6 +67,8 @@ pub(crate) struct Scored {
     pub score: f32,
     /// The classifier's logit minus the bucket's Low anchor: for ranking languages.
     pub margin: f32,
+    /// The word score per letter (the `wordscore` feature): for choosing the language.
+    pub words: f32,
 }
 
 /// Why a text gets score 0 before any pack looks at it: control characters, no letters
@@ -718,6 +720,26 @@ fn token_ngram(pack: &Pack, word: &str) -> f32 {
     }
 }
 
+/// Whether a text without spaces is [`JOINED_WORDS`] or more words joined by punctuation
+/// (`the_quick_brown_fox`, `to-do-list-for-today`): its word boundaries are as good as
+/// spaces. Not for Han and kana, whose text has punctuation but no word boundaries.
+fn joined_words(a: &Analysis<'_>) -> bool {
+    a.toks.len() >= JOINED_WORDS
+        && a.toks
+            .iter()
+            .all(|t| t.script & (script::HAN | script::KANA) == 0)
+        && a.toks.windows(2).all(|w| {
+            let between = &a.text.as_bytes()[w[0].end as usize..w[1].start as usize];
+            !between.is_empty()
+                && between
+                    .iter()
+                    .all(|c| b"_-.,/+:;'!?()".contains(c) || c.is_ascii_digit())
+        })
+}
+
+/// Fewer words are too easily an abbreviation or junk (`e.g.x`, `K.ab-c`).
+const JOINED_WORDS: usize = 4;
+
 /// The features, given the n-gram pass, and the text's length without identifiers (what
 /// the calibration buckets by). `segment`: whether long unknown tokens may be split into
 /// words (only the best-ranked languages of a text do it: it is the costly part).
@@ -760,7 +782,7 @@ pub(crate) fn features_from(
             last_chunk = Some(t.chunk);
         }
     }
-    let spaced_text = chunks_with_words >= 2;
+    let spaced_text = chunks_with_words >= 2 || joined_words(a);
     for (ti, t) in a
         .toks
         .iter()
@@ -851,8 +873,18 @@ pub(crate) fn features_from(
     let lf = letters as f32;
     let coverage = known as f32 / read;
     let wordscore = wsum / read;
-    let spaced = if chunks_with_words >= 2 { 1.0 } else { 0.0 };
-    let nonspace = a.nonspace.max(1) as f32;
+    let spaced = if spaced_text { 1.0 } else { 0.0 };
+    // Identifiers that can't be anything else count nowhere; the others may be junk. The
+    // packs with hashed n-grams (Han, kana, Hangul) were calibrated with all of them counted,
+    // and lose texts without: a sentence there is one chunk or a few
+    let left_out = if pack.is_hashed() {
+        (0, 0)
+    } else {
+        (a.certain_chars, a.certain_chunks)
+    };
+    let nonspace = (a.nonspace - left_out.0).max(1) as f32;
+    let identifiers =
+        (a.neutral_chunks - left_out.1) as f32 / (a.chunks - left_out.1).max(1) as f32;
     let odd = if a.cased > 0 {
         a.odd_case as f32 / a.cased as f32
     } else {
@@ -871,7 +903,7 @@ pub(crate) fn features_from(
         foreign as f32 / lf,
         spaced,
         toklen,
-        a.neutral_chunks as f32 / a.chunks.max(1) as f32,
+        identifiers,
         if a.unbalanced { 1.0 } else { 0.0 },
         if spaced == 0.0 && known >= letters {
             1.0
@@ -909,6 +941,7 @@ pub(crate) fn score_from(pack: &Pack, a: &Analysis<'_>, ng: &NgramPass, segment:
     Scored {
         score: bucket.score(z),
         margin: z - bucket.anchors[3],
+        words: x[3],
     }
 }
 
