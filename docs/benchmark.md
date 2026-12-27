@@ -87,7 +87,104 @@ buckets where it buys the most recall, with these per-bucket rates as caps
 The CI gate allows each bucket's dev FPR up to 1.5 × its target + 0.02 points, for all
 languages together.
 
-## Current numbers: gibberish-or-not 6.0.0 (English)
+## Current numbers: gibberish-or-not 6.1.0 (13 languages)
+
+Test split, 21,871 texts in 13 languages against all 90,764 negatives, measured on main at
+13773b4 (27 December 2026). "English alone" is the same build with `--langs en`, on the 5,026
+English texts.
+
+| | sensitivity | precision | recall | F1 | false positives | FPR |
+|---|---|---:|---:|---:|---:|---:|
+| **6.1.0, 13 languages** | Low | 99.2% | **94.4%** | 0.967 | 173 | **0.19%** |
+| | Medium | 98.6% | **96.3%** | 0.975 | 293 | **0.32%** |
+| | High | 97.5% | **97.4%** | 0.975 | 538 | **0.59%** |
+| **6.1.0, English alone** | Low | 97.5% | **97.0%** | 0.972 | 126 | **0.14%** |
+| | Medium | 94.5% | **98.5%** | 0.965 | 286 | **0.32%** |
+| | High | 87.8% | **98.9%** | 0.930 | 692 | **0.76%** |
+
+The baselines are English checkers, so they are compared on English text: with all 13 languages
+on, 97.3 / 98.6 / 99.0% of the English texts are accepted, against 70.9 / 84.1 / 92.1% for 5.0.7 and
+95.3 / 97.0 / 97.3% for 5.0.7 with Ciphey's checker (tables in the 6.0.0 section below).
+
+### By language (test)
+
+| language | texts | recall, Low / Medium / High | sentences | right language, of those accepted at High | its own junk |
+|---|---:|---|---|---:|---|
+| English (`en`) | 5,026 | 97.3% / 98.6% / 99.0% | 99.5% / 99.7% / 99.7% | 98.4% | 0.18% / 0.28% / 0.53% |
+| Spanish (`es`) | 1,690 | 95.8% / 97.5% / 98.2% | 98.1% / 98.1% / 98.4% | 93.8% | 0.10% / 0.18% / 0.55% |
+| French (`fr`) | 1,699 | 94.7% / 96.5% / 97.1% | 97.2% / 97.7% / 97.7% | 94.5% | 0.14% / 0.22% / 0.30% |
+| German (`de`) | 1,647 | 95.6% / 96.7% / 97.4% | 96.9% / 97.4% / 97.7% | 95.8% | 0.18% / 0.27% / 0.41% |
+| Italian (`it`) | 1,668 | 95.9% / 97.7% / 98.3% | 98.4% / 99.3% / 99.5% | 95.2% | 0.18% / 0.33% / 0.63% |
+| Portuguese (`pt`) | 1,661 | 95.4% / 97.6% / 98.3% | 98.6% / 98.8% / 99.0% | 94.6% | 0.19% / 0.29% / 0.64% |
+| Dutch (`nl`) | 1,666 | 95.7% / 97.0% / 98.0% | 98.6% / 98.6% / 98.8% | 96.3% | 0.14% / 0.20% / 0.32% |
+| Polish (`pl`) | 1,669 | 93.2% / 94.7% / 96.3% | 96.5% / 97.2% / 97.4% | 98.3% | 0.14% / 0.25% / 0.31% |
+| Turkish (`tr`) | 1,389 | 93.7% / 95.4% / 97.4% | 96.9% / 97.3% / 98.4% | 97.7% | 0.15% / 0.17% / 0.35% |
+| Russian (`ru`) | 1,427 | 93.5% / 95.1% / 96.1% | 96.6% / 97.7% / 97.9% | 99.2% | 0.16% / 0.27% / 0.59% |
+| Chinese (`zh`) | 745 | 77.4% / 86.2% / 91.0% | 82.2% / 88.7% / 94.0% | 98.7% | 0.62% / 1.28% / 2.06% |
+| Japanese (`ja`) | 751 | 90.1% / 92.8% / 95.1% | 93.8% / 96.7% / 98.2% | 97.1% | 0.30% / 0.72% / 1.42% |
+| Korean (`ko`) | 833 | 87.9% / 91.7% / 95.2% | 94.2% / 95.6% / 98.0% | 99.8% | 0.45% / 0.81% / 1.42% |
+
+- "Its own junk" is the junk made from that language's text (docs/languages.md, gate 3, which
+  is measured on dev). Chinese is over 1% at Medium here; on dev it has 0.38%.
+- The Chinese and Japanese figures include 148 cuts of 2 to 8 characters at random places
+  each. Without them Chinese has 83.4 / 89.6 / 94.5% and Japanese 94.2 / 97.0 / 98.3%.
+- The languages mixed up most are Spanish and Portuguese: 3.37% of the Spanish texts are reported
+  as Portuguese, 2.47% the other way round. Gate 4 allows 3%, measured on dev, where they have
+  1.91% and 2.41%.
+
+### By length (test)
+
+Recall / FPR with 13 languages, and the FPR of English alone on the same junk:
+
+| characters | texts / junk | Low | Medium | High | English alone: Low | Medium | High |
+|---|---:|---|---|---|---:|---:|---:|
+| 1–9 | 3258 / 11936 | 80.7% / 0.37% | 88.0% / 0.66% | 92.0% / 1.16% | 0.034% | 0.059% | 0.092% |
+| 10–19 | 3887 / 15779 | 93.3% / 0.29% | 95.3% / 0.45% | 97.0% / 0.94% | 0.11% | 0.16% | 0.21% |
+| 20–49 | 7559 / 30891 | 97.4% / 0.16% | 98.0% / 0.30% | 98.5% / 0.52% | 0.19% | 0.37% | 0.81% |
+| 50–199 | 6882 / 28497 | 98.2% / 0.12% | 98.9% / 0.18% | 99.0% / 0.30% | 0.16% | 0.48% | 1.35% |
+| 200+ | 285 / 3661 | 96.1% / 0.00% | 97.9% / 0.00% | 97.9% / 0.14% | 0.00% | 0.027% | 0.36% |
+
+More languages cost false positives on short text and save them on long text. Under 10
+characters, a random string is far more often a word in one of 13 languages than in English. On
+longer text the packs reject junk that English used to accept, because the pack that fits a text
+best decides about it.
+
+At 1–9 characters 13 languages accept more junk than both baselines, which know only English (at
+Medium 0.66%, against 0.13% for 5.0.7 and 0.11% for Ciphey's checker), and at 10–19 more than
+Ciphey's checker (0.45% against 0.20%) and less than 5.0.7 (2.47%). English alone still has a higher recall than both at an equal or lower
+FPR in every bucket and at every sensitivity, or ties with them (200+, Low).
+
+### Speed (dev split, 87,835 samples of up to 256 characters)
+
+`gib-bench latency` on GitHub's runners, 22 of them with 13 languages and 8 with English alone,
+two or three runs each:
+
+| CPU | 13 languages, p50 / p99 | English alone, p50 / p99 |
+|---|---|---|
+| AMD EPYC 9V45 | 0.94–1.1 / 10.5–15.8 µs | 0.40–0.46 / 6.4–9.2 µs |
+| Intel Xeon 6973P-C | 1.2–2.1 / 12.8–14.7 µs | |
+| Intel Xeon 6975P-C | 1.3–2.0 / 12.7–14.7 µs | 0.54–0.55 / 7.7–7.8 µs |
+| AMD EPYC 9V74 | 2.1–2.2 / 14.6–16.8 µs | |
+| Intel Xeon Platinum 8573C | 2.4–2.7 / 16.5–19.9 µs | 0.74 / 10.3–10.4 µs |
+| AMD EPYC 7763 | 2.4–2.9 / 15.6–19.5 µs | 0.78–0.89 / 9.6–11.0 µs |
+
+The budget is 3 µs and 30 µs (docs/languages.md, gate 5). On one Xeon 8573C, native took 2.5 /
+17.1 µs, `score()` from JavaScript under node 22 2.3 / 25.8 µs and wasm32-wasip1 under wasmtime
+3.8 / 22.9 µs.
+
+### Sizes
+
+| | size | budget |
+|---|---:|---:|
+| `languages/en` (`model.bin` + `calibration.txt`) | 956 KB | 1 MB |
+| each other language | 389–399 KB | 400 KB |
+| all 13 `model.bin` | 5,724 KB | |
+| WASM module with every language, after `wasm-opt -Oz` | 6,043 KB | 6,100 KB |
+| the same with only `en` | 1,288 KB | |
+
+## 6.0.0 (English)
+
+The release before this one, kept for the comparison with the baselines.
 
 Test split, English positives (5,026) against all negatives (90,764). Host: shared 64-core
 Linux, Rust 1.99.1, release builds. Model: `languages/en/model.bin` sha256 `bf53e552…`,
@@ -184,15 +281,14 @@ foreign ones (`屒Ishmael。`, an English sentence whose quoted Russian name was
 Ciphey's English checker rejects any non-ASCII letter among ASCII ones; the language packs
 of 6.x take that role.
 
-### Other languages, before their packs ship
+### Other languages in 6.0.0
 
 6.0.0 has only the English pack, and Latin-script text in other languages often reads as
 English to it: on the test split, at Low / Medium / High, it accepts French 66.8% /
 75.8% / 79.8%, Italian 58.0 / 69.5 / 76.5, German 37.3 / 50.3 / 63.1, Spanish 34.8 / 47.8 /
 59.8, Portuguese 28.6 / 39.9 / 52.2, Dutch 23.8 / 32.2 / 43.5, Turkish 8.3 / 13.9 / 20.7 and
 Polish 3.1 / 5.3 / 8.6%, every time reported as `en`. Russian, Chinese, Japanese and Korean
-are rejected (under 1%). When a language's pack ships, its text gets its own language (gate
-4 of docs/languages.md); until then, an accepted French sentence says `en`.
+are rejected (under 1%). A 6.1 build with only `en` still behaves like that.
 
 ### Speed (dev split, 87,835 samples of up to 256 characters)
 
@@ -321,3 +417,10 @@ its PR.
    run. An earlier version of the change, with more identifier rules, had been run on the test
    split too; those rules were dropped because identifiers are pyWhat's job, not for its
    numbers.
+8. For the release of 6.1.0, the same day and the same code: the numbers at the top, with all
+   languages and with `--langs en`. Nothing was changed after it.
+
+Each language pack was also run on it for its pull request: Spanish, French, German, Portuguese,
+Turkish and Russian once, Italian, Dutch, Polish, Chinese, Japanese and Korean twice. The packs'
+READMEs say what changed in between. For Korean and Japanese the first run failed gate 1 and the
+model was changed, so their figures are a little less independent than the others.

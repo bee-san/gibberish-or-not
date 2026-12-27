@@ -23,6 +23,8 @@ and gib-lead changes the contract for everyone.
 | ja | Japanese | Han + kana | no spaces; kanji shared with Chinese |
 | ko | Korean | Hangul | spaces between words (eojeol) |
 
+All 13 ship since 6.1.0.
+
 Why these 13: the program plan's decision 5 (the largest CTF and user communities, five
 scripts). Changing the list needs written reasons and gib-lead's agreement.
 
@@ -371,6 +373,9 @@ Things to know before you start:
   your pack as a candidate. Han and kana tokens get the rules of unspaced text also where the
   text has spaces (`田口 翔太郎`).
 - Repetitions (`哈哈哈哈`, `NO NO NO NO`) are vetoed before any pack sees them.
+- A large alphabet raises a pack's rank, since the rank adds log10 of its size. French with all
+  42 letters of its spelling ranked first on short English and Spanish texts and rejected some; it
+  ships 29 symbols and its own `rank_offset` (languages/fr/README.md, "What decided it").
 
 ## Tests
 

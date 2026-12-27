@@ -49,12 +49,13 @@ their signatures and meaning.
 - Wrong cipher keys, near-English Vigenère key-search output, reversed text, encodings,
   hashes, random strings and mojibake are rejected far more often (on the benchmark's test
   split, 5.0.7 accepted 19.1% of the junk at High, 6.0 accepts 0.80%).
-- Text in a language whose pack isn't compiled in: Russian, Chinese, Japanese and Korean
+- Since 6.1.0 thirteen languages are on by default. In 6.0.0, or in a build with only `en`,
+  text in the others isn't recognised for what it is: Russian, Chinese, Japanese and Korean
   are rejected, but many Latin-script sentences read as English to the English pack and
   are accepted, labelled `en`. On the benchmark's test split, at Medium, 6.0.0 accepts
   75.8% of French, 69.5% of Italian, 50.3% of German, 47.8% of Spanish, 39.9% of
   Portuguese and 32.2% of Dutch sentences, phrases and words (5.0.7: 58.5%, 49.8%, 42.1%,
-  38.5%; docs/benchmark.md). When a language's pack ships, its text gets its own language.
+  38.5%; docs/benchmark.md).
 - Repeated letters and repeated short words (`zzzz`, `NO NO NO NO`, `INININ`, `and the and
   the and the`), and text that is one letter with a few others (base64 of mostly-zero
   buffers, `AAAAAAAAAAAAAAAAAAAAAQ==`), are vetoed: gibberish at every sensitivity. That
@@ -111,7 +112,7 @@ that are both words; space-less text that splits into words) encode that search-
 prior, so keep them: change 2 is the recommended migration, and rules can be retired one
 at a time with the harness showing each.
 
-**4. Other languages**: 6.0.0 ships English; the language packs land in 6.x
-(docs/languages.md). With 6.0.0 alone, Ciphey's English checker keeps its rules for other
-languages; whether `is_other_language` can go is a question for the harness's
-`non_english` category once the packs have landed.
+**4. Other languages**: 6.0.0 ships English, 6.1.0 the other twelve (docs/languages.md).
+`default-features = false, features = ["en"]` keeps a search in English. With more languages
+on, short junk passes more often (docs/benchmark.md, "By length"), and a search asks about a
+lot of it: measure before turning them on, and keep rules of your own for short text.
