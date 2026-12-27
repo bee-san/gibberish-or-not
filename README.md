@@ -104,8 +104,7 @@ Text in a supported language, in any case, with or without spaces between the wo
 short phrases included. Identifiers (numbers, URLs, email addresses, hashes, keys, CTF
 flags) are neutral: they are left out and the rest decides, so `The password is
 IFukwKGsFW8MOq3IRFqrxE1hxTNEbUPR` is language and the password alone is not. Telling what
-an identifier is, is [pyWhat](https://github.com/bee-san/pyWhat)'s job. Names made of words
-(`snake_case_names`, file paths, domains) are read as words. Repeated letters
+an identifier is, is [pyWhat](https://github.com/bee-san/pyWhat)'s job. Repeated letters
 and repeated short words (`zzzz`, `NO NO NO NO`, `AAAAAAAAAAAAAAAAAAAAAQ==`) are not
 language.
 
