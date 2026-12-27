@@ -1,6 +1,6 @@
 [package]
 name = "gibberish-or-not"
-version = "6.0.0"
+version = "6.1.0"
 edition = "2021"
 rust-version = "1.85"
 license = "MIT"
@@ -31,8 +31,7 @@ include = [
 members = [".", "bench", "bench/wasm-probe"]
 
 [features]
-# Every language is a feature, all on by default. A language whose pack hasn't landed yet
-# is a no-op (see src/registry.rs and docs/languages.md).
+# Every language is a feature, all on by default (src/registry.rs, docs/languages.md).
 default = ["en", "es", "fr", "de", "it", "pt", "nl", "pl", "tr", "ru", "zh", "ja", "ko"]
 en = []
 es = []

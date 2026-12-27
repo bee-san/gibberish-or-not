@@ -2,8 +2,8 @@
 //!
 //! `gibberish-or-not` tells natural-language text apart from everything else: cipher and
 //! decoder output, encodings, hashes, random strings, mojibake. It reports which language
-//! and gives a calibrated score. It is built for 13 languages, one Cargo feature each
-//! (`docs/languages.md`); 6.0.0 ships English, and the others land in 6.x. It is built for programs that check thousands of
+//! and gives a calibrated score. It knows 13 languages, one Cargo feature each, all on by
+//! default (`docs/languages.md`). It is built for programs that check thousands of
 //! candidates per second, such as [Ciphey](https://github.com/bee-san/Ciphey): a check is a
 //! few microseconds, the core is `no_std` + `alloc` with no OS, thread, file or network
 //! use, and it builds for `wasm32-unknown-unknown` with default features.
