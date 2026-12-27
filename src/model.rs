@@ -67,6 +67,8 @@ pub(crate) struct Scored {
     pub score: f32,
     /// The classifier's logit minus the bucket's Low anchor: for ranking languages.
     pub margin: f32,
+    /// The word score per letter (the `wordscore` feature): for choosing the language.
+    pub words: f32,
 }
 
 /// Why a text gets score 0 before any pack looks at it: control characters, no letters
@@ -909,6 +911,7 @@ pub(crate) fn score_from(pack: &Pack, a: &Analysis<'_>, ng: &NgramPass, segment:
     Scored {
         score: bucket.score(z),
         margin: z - bucket.anchors[3],
+        words: x[3],
     }
 }
 

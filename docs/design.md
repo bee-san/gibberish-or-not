@@ -27,11 +27,13 @@ both in microseconds, natively and in WASM.
 text ──► analysis (one pass, language-independent)            src/text.rs
            words, neutral chunks, case, symbols, scripts
            veto: control characters, no letters, odd case ──► score 0
+      ──► words of a second script that no pack of it can place ──► score 0
       ──► candidate packs: those of the text's majority script  src/lib.rs
       ──► each candidate: n-gram pass → rank; below its gate: out  src/model.rs
       ──► best 3 by rank (4 under 20 letters, all under 12): word pass,
            24 features, logistic logit, calibrated score         src/model.rs, src/pack.rs
-      ──► best score wins (ties: margin) → Detection { is_language, language, score }
+      ──► best score wins (ties: margin); rank and words choose the language
+           → Detection { is_language, language, score }
 ```
 
 - **Analysis** (`text::analyze`). Whitespace splits the text into chunks; a chunk whose
@@ -45,7 +47,8 @@ text ──► analysis (one pass, language-independent)            src/text.rs
   characters, unbalanced brackets, letter variety and repeated words, and classifies each
   token's case: lower, upper, capitals that start lower-case runs (`GitHub`), an
   acronym's plural (`URLs`), long alternating-case runs (`hiTHEREwelcome`), or odd
-  (`hHeREoUtHo`). Only the first 4,096 bytes are looked at.
+  (`hHeREoUtHo`). Only the first 4,096 bytes are looked at. Text with half-width katakana
+  is analysed again as the usual katakana.
 - **Vetoes**: a control character other than tab and line breaks (decoder bytes, never
   writing), no letters outside identifiers, odd case in more than a third of the cased
   words (or in any of three or fewer) when cased scripts are at least half the letters,
@@ -55,6 +58,13 @@ text ──► analysis (one pass, language-independent)            src/text.rs
   the`), or twice when the unit is two words or more (`is the is the`): score 0. These are
   what decoders make of repeated digits or bytes, and no weight could learn them from data
   that has few of them.
+- **Words of another script** (`Detector::other_script_is_junk`). They are neutral for a
+  pack, as a foreign name in a sentence should be, so a Latin pack alone accepts `Рлнхс ри As
+  she did` for its English half. When a second script has 6 or more letters, a fifth of the
+  text and two or more words (Han and kana: any run), a pack of that script must be able to
+  place them (its n-gram gate), or the text scores 0. Not asked: Latin words in other text
+  (abbreviations and brand names are at home everywhere), and words with letters that the
+  packs' alphabets lack (`Київ, Україна`: another language).
 - **N-gram pass** (`model::ngram_pass`): over the letters of the words, with everything
   else removed (word boundaries too, so space-less text scores like spaced text), the mean
   conditional log10 P of each letter given the previous `order - 1` (English: dense 4-gram
@@ -263,6 +273,26 @@ it is a second opinion.
   with 9 packs `Zagon marchewki.` (pl) and `fall'n tip tip tap` (an English line in the German
   slice) are lost.
 
+**Which language: rank and words together.** The verdict stops at the first candidate that
+scores 0.9, in rank order, so the n-gram rank alone chose the language, and related languages
+often rank level. In 70% of the errors on dev the right language's pack scored 0.9 or more too.
+`language_of` therefore looks at the candidates within 0.1 of the accepting one's rank that
+score 0.75 or more, and reports the best rank + 0.8 × word score. Scores and verdicts don't
+change. The window and weight were chosen on the train split. Texts reported as the wrong
+language, of those accepted at High (main 95bd5ad → this change, 27 December 2026):
+
+| split | before | after | right |
+|---|---:|---:|---:|
+| train | 434 | 298 | 96.9 → 97.9% |
+| dev | 477 | 335 | 97.2 → 98.0% |
+| test | 825 | 671 | 96.1 → 96.8% |
+
+- One word is weak evidence (`computer` is in the Italian list too), so there another language
+  must lead by 0.1. That keeps the languages the tests pin, and breaks 15 instead of 25 train
+  texts that were right; without the lead, train has 7 and dev 13 fewer errors in all.
+- Portuguese gains most (pt → es 7.5 → 4.0% of its texts on train). Spanish text reported as
+  Portuguese doesn't improve everywhere: 3.1 → 3.4% on test.
+
 **Speed: the same answers, faster.** With the Russian pack on main the p50 was 3.0 µs on the
 slowest GitHub runners, at the limit of gate 5, and Italian, Chinese, Japanese and Korean
 were still to come. No scoring changed; the passes were made cheaper (25 December 2026):
@@ -312,6 +342,8 @@ every run failed), and the 5.x dictionary of unknown licence.
   mostly real words. The near-miss feature catches letters off by one; other offsets are
   only caught by coverage.
 - **Names-only text** (`READ RUMI'S MATHNAWI`) has few known words.
+- **Languages without a pack** are reported as their nearest relative: Bulgarian, Ukrainian
+  and Serbian mostly as Russian, Galician as Portuguese.
 - **Mixed-language text** is scored by its majority script and the best language; a
   sentence half in two languages can score lower than either half.
 - **Only the first 4,096 bytes** are read.

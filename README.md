@@ -88,6 +88,9 @@ gibberish-or-not = { version = "6", default-features = false, features = ["en"] 
 Packs for other languages, or your own English, load at run time:
 `Detector::new().with_pack(Pack::from_bytes(&bytes)?)`.
 
+Text in a language without a pack is sometimes accepted as a related one: Bulgarian,
+Ukrainian and Serbian mostly as Russian, Galician as Portuguese.
+
 ## Sensitivity
 
 `Low` is the strictest, `High` the most lenient. Each level is a fixed minimum score (0.9,

@@ -3,6 +3,7 @@
 //!
 //! One pass over the characters, no allocation except the token list.
 
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::lang::script;
@@ -159,6 +160,8 @@ pub(crate) struct Analysis<'a> {
     pub periodic: bool,
     /// Letters of word tokens per script (indexed by `script::index`).
     pub script_letters: [u32; script::COUNT],
+    /// Whether the text has half-width katakana or its punctuation ([`fold_half_width`]).
+    pub half_width: bool,
 }
 
 impl<'a> Analysis<'a> {
@@ -189,6 +192,24 @@ impl<'a> Analysis<'a> {
             flags |= script::HANGUL;
         }
         flags
+    }
+
+    /// The word tokens' letters in `scripts` (flags), a Han, kana or Hangul character counted
+    /// CJK_WEIGHT times.
+    pub fn weighted_letters(&self, scripts: u8) -> u32 {
+        const CJK: u8 = script::HAN | script::KANA | script::HANGUL;
+        self.script_letters
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| scripts & (1 << i) != 0)
+            .map(|(i, &n)| {
+                if CJK & (1 << i) != 0 {
+                    CJK_WEIGHT * n
+                } else {
+                    n
+                }
+            })
+            .sum()
     }
 }
 
@@ -360,6 +381,63 @@ pub(crate) fn is_neutral(s: &str, cjk: bool) -> bool {
     b.len() >= 8 && hex
 }
 
+/// Whether `text` has a character that [`fold_half_width`] rewrites.
+pub(crate) fn has_half_width(text: &str) -> bool {
+    !text.is_ascii() && text.chars().any(|c| HALF_WIDTH.contains(&(c as u32)))
+}
+
+/// Half-width katakana, its punctuation and its two sound marks.
+const HALF_WIDTH: core::ops::RangeInclusive<u32> = 0xFF61..=0xFF9F;
+
+/// `text` with half-width katakana and its punctuation (U+FF61..U+FF9F) as the usual
+/// full-width ones, a sound mark joined to the letter it belongs to: `ﾊﾟｽﾜｰﾄﾞ` is
+/// `パスワード`.
+pub(crate) fn fold_half_width(text: &str) -> String {
+    /// U+FF61..U+FF9D, in order.
+    const FULL: [char; 61] = [
+        '。', '「', '」', '、', '・', 'ヲ', 'ァ', 'ィ', 'ゥ', 'ェ', 'ォ', 'ャ', 'ュ', 'ョ', 'ッ',
+        'ー', 'ア', 'イ', 'ウ', 'エ', 'オ', 'カ', 'キ', 'ク', 'ケ', 'コ', 'サ', 'シ', 'ス', 'セ',
+        'ソ', 'タ', 'チ', 'ツ', 'テ', 'ト', 'ナ', 'ニ', 'ヌ', 'ネ', 'ノ', 'ハ', 'ヒ', 'フ', 'ヘ',
+        'ホ', 'マ', 'ミ', 'ム', 'メ', 'モ', 'ヤ', 'ユ', 'ヨ', 'ラ', 'リ', 'ル', 'レ', 'ロ', 'ワ',
+        'ン',
+    ];
+    let mut out = String::with_capacity(text.len());
+    // The letter before, if it was half-width and has no mark yet
+    let mut before = None;
+    for c in text.chars() {
+        let u = c as u32;
+        if (0xFF61..=0xFF9D).contains(&u) {
+            let full = FULL[(u - 0xFF61) as usize];
+            out.push(full);
+            before = Some(full);
+            continue;
+        }
+        let mark = match u {
+            0xFF9E => 1,
+            0xFF9F => 2,
+            _ => {
+                out.push(c);
+                before = None;
+                continue;
+            }
+        };
+        // In Unicode the voiced letter follows the plain one, and the half-voiced one that
+        let voiced = match before.take() {
+            Some('ウ') if mark == 1 => Some('ヴ'),
+            Some(k @ ('カ'..='ヂ' | 'ツ'..='ド')) if mark == 1 => char::from_u32(k as u32 + 1),
+            Some(k @ 'ハ'..='ポ') => char::from_u32(k as u32 + mark),
+            _ => None,
+        };
+        if let Some(v) = voiced {
+            out.pop();
+            out.push(v);
+        } else {
+            out.push(if mark == 1 { '゛' } else { '゜' });
+        }
+    }
+    out
+}
+
 /// Whether `c` is a numeric character, for the identifier test: Latin-1 letters, Latin
 /// Extended, Greek and Cyrillic (U+00C0..U+052F) have none, and no ASCII digit is left
 /// by the time this is asked, so only the rest needs the Unicode lookup.
@@ -441,6 +519,15 @@ impl CaseState {
     }
 }
 
+/// What `f` makes of the analysis of `text`, half-width katakana read as the usual one.
+pub(crate) fn analyzed<R>(text: &str, f: impl FnOnce(&Analysis<'_>) -> R) -> R {
+    let a = analyze(text);
+    if a.half_width {
+        return f(&analyze(&fold_half_width(a.text)));
+    }
+    f(&a)
+}
+
 /// Runs the pass over `text`.
 pub(crate) fn analyze(text: &str) -> Analysis<'_> {
     let text = if text.len() > MAX_BYTES {
@@ -477,6 +564,7 @@ pub(crate) fn analyze(text: &str) -> Analysis<'_> {
         repeats: 0,
         periodic: false,
         script_letters: [0; script::COUNT],
+        half_width: false,
     };
     let mut variety = Variety::default();
     let mut periodic = Periodic::default();
@@ -622,6 +710,7 @@ pub(crate) fn analyze(text: &str) -> Analysis<'_> {
         if !cjk && matches!(script::of(d), script::HAN | script::KANA | script::HANGUL) {
             cjk = true;
         }
+        a.half_width |= HALF_WIDTH.contains(&u);
         i += d.len_utf8();
     }
     if start != usize::MAX {
@@ -1225,6 +1314,28 @@ mod tests {
                 st.letter(c);
             }
             st.finish(a.toks[0].letters, word.ends_with('s'))
+        }
+    }
+
+    #[test]
+    fn half_width_katakana() {
+        for (half, full) in [
+            ("ﾊﾟｽﾜｰﾄﾞ", "パスワード"),
+            ("｢ｳﾞｧｲｵﾘﾝ｣､ﾂﾞﾋﾟ｡", "「ヴァイオリン」、ヅピ。"),
+            // A mark after a letter that has none, after nothing, and a second one
+            ("ｱﾞﾟ", "ア゛゜"),
+            ("ﾞa", "゛a"),
+            ("ｶﾞﾞ", "ガ゛"),
+            ("ｶﾟ", "カ゜"),
+            ("カﾞ", "カ゛"),
+            ("abc 漢字", "abc 漢字"),
+        ] {
+            assert_eq!(fold_half_width(half), full, "{half}");
+        }
+        // Every one of them has a full-width form
+        for u in HALF_WIDTH {
+            let c = String::from(char::from_u32(u).unwrap());
+            assert!(!has_half_width(&fold_half_width(&c)), "{c}");
         }
     }
 

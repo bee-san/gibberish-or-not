@@ -4,6 +4,10 @@ Analysis of 25 December 2026, on main at `191c601` (en es fr de it pt nl pl tr r
 `886f72e` (#23, faster) gives the same score and language on every text used here. No behaviour is
 changed by this document.
 
+**What came of it** (27 December 2026): no. 1 of list A (the choice of language) and no. 8 (words
+of another script) are done, and no. 5 (49 letters) was done before. Nos. 2, 3, 4, 6 and 7 were
+turned down: recognising identifiers is [pyWhat](https://github.com/bee-san/pyWhat)'s job.
+
 ## In short
 
 - **Identifiers the code recognises are close to neutral.** A URL, hash, number, flag or email

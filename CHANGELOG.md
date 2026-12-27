@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- The language of an accepted text is chosen by its words as well as its letters: on
+  the test split 671 instead of 825 of 21,310 accepted texts get the wrong language. Scores
+  and verdicts don't depend on it.
+- Text that is partly in another script is rejected if a pack of that script is there and
+  can't place those words (`Рлнхс ри As she did`).
+- Half-width katakana (`ﾊﾟｽﾜｰﾄﾞ`) reads as the usual katakana.
+- With more than 16 packs of one script, the candidates were not cut to the best 3 or 4.
 - Tokens of 49 letters are split into words like shorter ones (`MAX_TOKEN_CHARS` is 49, the
   top of the 30-49 calibration bucket), so unspaced text of exactly 49 letters is accepted
   in every language; before, it counted as unknown letters and was rejected in Spanish,
